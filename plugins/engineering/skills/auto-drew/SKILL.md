@@ -173,6 +173,8 @@ python3 /installed/auto-drew/scripts/task.py \
   --reason 'Verified retry behaviour; remaining failure case recorded'
 ```
 
+Use `--format rollout` (Codex saved session), `exec` (`codex exec --json`) or
+`claude` (Claude Code `~/.claude/projects/<project-slug>/<session-id>.jsonl`).
 The helper adds Task history and Sessions links to the TODO and retains its
 versions plus checkpoint reasons under `~/.agent/auto-drew/<project-id>/<task-id>/`.
 Use the same task ID/project/store on continuation; one session may appear in

@@ -169,7 +169,9 @@ session; pick the matching goal, preserve uncleared files and use a separate tas
 ID for unrelated work. Auto Drew updates/checkpoints at useful work boundaries.
 Its `task.py` retains versions and session links under `~/.agent/auto-drew/`;
 `auto-drew-eval` imports the selected task with `session.py --history <path>`.
-Missing old checkpoints or session files remain explicit coverage gaps.
+Both scripts read Codex sessions (`--format rollout` or `exec`) and Claude Code
+transcripts (`--format claude`). Missing old checkpoints or session files remain
+explicit coverage gaps.
 Use saved sessions for detailed history and Git references for recoverable code;
 the TODO alone cannot recreate every action or earlier dirty code.
 

@@ -1,6 +1,9 @@
 # Session evidence and checkpoints
 
-Use the host's saved session as the detailed activity record. Keep one active
+Use the host's saved session as the detailed activity record: a Codex rollout or
+`codex exec --json` stream, or a Claude Code transcript under
+`~/.claude/projects/<project-slug>/<session-id>.jsonl` (`task.py`/`session.py`
+`--format rollout|exec|claude`). Keep one active
 Markdown TODO per task across its sessions. Multiple tasks can share one session;
 never use session ID as task ID or treat the latest/unchecked TODO as active.
 At pickup, match the task's goal to the request and verify its claims against the
@@ -32,7 +35,8 @@ without verification evidence establishes neither success nor reproducibility.
 Extract public messages, tool calls/results and available session metadata after
 the task, then annotate actual capability use, outcomes and human decisions.
 Reading or mentioning `SKILL.md` is not proof that its workflow ran. Missing calls,
-child sessions or attachments leave coverage unknown; an absent trace does not
+child sessions (Claude Code subagent transcripts in `<session-id>/subagents/`) or
+attachments leave coverage unknown; an absent trace does not
 prove zero ceremony. Use ordinary updates to explain consequential choices when
 they occur, without extra per-invocation logging calls.
 

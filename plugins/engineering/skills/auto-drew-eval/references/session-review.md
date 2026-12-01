@@ -134,7 +134,7 @@ bytes. Explicit `--todo` files are current at extraction time. `--history` copie
 their original checkpoint times; neither recovers unrecorded intermediate state.
 Extract after a session stops writing, or retain a stable copy.
 
-Two formats are explicit:
+Three formats are explicit:
 
 - `rollout`: the local Codex saved-session shape inspected for this implementation:
   metadata and public `response_item` messages/tool calls. Duplicate `event_msg`
@@ -143,11 +143,23 @@ Two formats are explicit:
 - `exec`: [Codex's documented JSONL output](https://learn.chatgpt.com/docs/non-interactive-mode)
   captured with `codex exec --json`. Retain the task request and starting repository
   context too; the stream need not repeat the prompt.
+- `claude`: a Claude Code transcript,
+  `~/.claude/projects/<project-slug>/<session-id>.jsonl`. The reader keeps user
+  prompts, assistant text, `tool_use` calls (a skill application is a `Skill` call
+  with `input.skill`; a subagent is an `Agent` call) and `tool_result` outputs. It
+  skips thinking blocks, `isMeta` records, injected `<system-reminder>`/`<command-…>`
+  text, attachments and harness bookkeeping records. The session identity is
+  `sessionId`. Subagent transcripts live in `<session-id>/subagents/*.jsonl`; each
+  unreviewed one appears in `gaps` until you add it with another `--session`.
+  Sidechain events are marked `sidechain` with their `agent_id`. This is a
+  compatibility reader for the shape inspected in November 2026, not a stable
+  host interface.
 
-Reasoning items and system/developer messages are excluded. Detected unsupported
-records, non-text attachments and compaction are reported; inspect gaps against
-original sources. OpenAI documents that
-[session transcript formats may change](https://learn.chatgpt.com/docs/hooks).
+Reasoning/thinking and system, developer and injected messages are excluded.
+Detected unsupported records, non-text attachments, sidechains and compaction are
+reported; inspect gaps against original sources. OpenAI documents that
+[session transcript formats may change](https://learn.chatgpt.com/docs/hooks);
+treat Claude Code's transcript format the same way.
 Tool inputs/results can still contain sensitive data. Packets stay private by
 default and are not automatically redacted; review before sharing.
 

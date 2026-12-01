@@ -10,6 +10,8 @@ from pathlib import Path
 
 from evaluate import DEFAULT_SUITE, expand, load
 
+FORMATS = {'rollout', 'exec', 'claude'}
+
 
 def review_directory(project, case_id, label, store=None):
     def name(value):
@@ -24,9 +26,85 @@ def review_directory(project, case_id, label, store=None):
     return root / project_id / name(case_id) / run
 
 
+# Claude Code housekeeping records: harness state, API request mirrors and injected
+# context, not public conversation. Unlisted record types are reported as gaps.
+CLAUDE_METADATA = {
+    'agent-name', 'ai-title', 'api-request', 'api-request-blob', 'api-request-shape',
+    'artifact-autoreact-ledger', 'artifact-comment-monitor', 'atis-latch', 'bridge-session',
+    'custom-title', 'file-history-delta', 'file-history-snapshot', 'frame-link', 'last-prompt',
+    'mode', 'permission-mode', 'pr-link', 'queue-operation', 'session-owner', 'summary', 'tools-used',
+}
+CLAUDE_INJECTED = ('<system-reminder>', '<command-', '<local-command-', '<task-notification>',
+                   '<user-prompt-submit-hook>', 'Caveat: The messages below were generated')
+CLAUDE_COMPACTION = 'This session is being continued from a previous conversation'
+
+
+def claude_events(row, warnings):
+    """Public events from one Claude Code transcript record; thinking and injected context excluded."""
+    kind = row.get('type')
+    if kind in CLAUDE_METADATA:
+        return []
+    if kind == 'system':
+        if row.get('subtype') == 'compact_boundary':
+            warnings.add('Compaction occurred; do not assume complete history from a summary.')
+        return []
+    if kind == 'attachment':
+        item = row.get('attachment')
+        if isinstance(item, dict) and item.get('type') == 'queued_command' and item.get('commandMode') == 'prompt' \
+                and isinstance(item.get('prompt'), str):
+            warnings.add('Queued user prompts are included; one may repeat as a later user message.')
+            return [{'kind': 'message', 'role': 'user', 'phase': 'queued', 'text': item['prompt']}]
+        return []
+    if kind not in {'user', 'assistant'}:
+        warnings.add(f'Unsupported claude record: {kind}')
+        return []
+    message = row.get('message')
+    if not isinstance(message, dict):
+        raise ValueError('message is not an object')
+    content = message.get('content')
+    blocks = [{'type': 'text', 'text': content}] if isinstance(content, str) else content
+    if not isinstance(blocks, list):
+        raise ValueError('message content is not a string or list')
+    text = '\n'.join(b.get('text', '') for b in blocks if isinstance(b, dict) and b.get('type') == 'text')
+    if row.get('isCompactSummary') or text.lstrip().startswith(CLAUDE_COMPACTION):
+        warnings.add('Compaction occurred; do not assume complete history from a summary.')
+        return []
+    if row.get('isMeta'):
+        return []
+    sidechain = {'sidechain': True, **({'agent_id': row['agentId']} if row.get('agentId') else {})} \
+        if row.get('isSidechain') else {}
+    if sidechain:
+        warnings.add('Sidechain (subagent) records are included and marked; review them as child work, not main-thread actions.')
+    events, parts = [], []
+    for block in blocks:
+        item = block.get('type') if isinstance(block, dict) else None
+        if item == 'text' and isinstance(block.get('text'), str):
+            if not block['text'].lstrip().startswith(CLAUDE_INJECTED):
+                parts.append(block['text'])
+        elif item == 'tool_use':
+            events.append({'kind': 'tool_use', **{k: block[k] for k in ['id', 'name', 'input'] if k in block}})
+        elif item == 'tool_result':
+            output = block.get('content')
+            if isinstance(output, list):
+                texts = [c['text'] for c in output if isinstance(c, dict) and c.get('type') == 'text' and isinstance(c.get('text'), str)]
+                if len(texts) != len(output):
+                    warnings.add('Non-text tool result content was omitted; inspect original attachments if needed.')
+                output = '\n'.join(texts)
+            event = {'kind': 'tool_result', 'call_id': block.get('tool_use_id'), 'output': output}
+            if 'is_error' in block:
+                event['is_error'] = block['is_error']
+            events.append(event)
+        elif item not in {'thinking', 'redacted_thinking', 'text'}:
+            warnings.add('Non-text message content was omitted; inspect original attachments if needed.')
+    if parts:
+        events.insert(0, {'kind': 'message', 'role': message.get('role', kind), 'text': '\n'.join(parts)})
+    return [{**event, **sidechain} for event in events]
+
+
 def extract(path, format):
     data = path.read_bytes()
     events, skipped, warnings, seen = [], collections.Counter(), set(), set()
+    meta = {}
     for line, text in enumerate(data.decode().splitlines(), 1):
         if not text.strip():
             continue
@@ -37,6 +115,36 @@ def extract(path, format):
         except (ValueError, TypeError) as error:
             raise ValueError(f'{path}:{line}: invalid JSON record') from error
         kind = row.get('type')
+        if format == 'claude':
+            if not meta and isinstance(row.get('sessionId'), str):
+                meta.update({'kind': 'session_meta', 'id': row['sessionId'], 'evidence': f'{path.resolve()}:{line}'})
+                events.append(meta)
+            if meta:
+                # Records carry metadata unevenly; keep the first value of each field.
+                model = row.get('message', {}).get('model') if kind == 'assistant' and isinstance(row.get('message'), dict) else None
+                fields = {'cwd': row.get('cwd'), 'cli_version': row.get('version'),
+                          'git_branch': row.get('gitBranch'), 'agent_id': row.get('agentId'), 'model': model}
+                for name, value in fields.items():
+                    if isinstance(value, str) and value and name not in meta:
+                        meta[name] = value
+            try:
+                produced = claude_events(row, warnings)
+            except ValueError as error:
+                raise ValueError(f'{path}:{line}: {error}') from error
+            if not produced:
+                skipped[str(kind)] += 1
+            for event in produced:
+                identity = event.get('id') if event['kind'] == 'tool_use' else event.get('call_id') or row.get('uuid')
+                key = (event['kind'], identity, json.dumps(event, sort_keys=True))
+                if identity and key in seen:
+                    skipped['duplicate'] += 1
+                    continue
+                seen.add(key)
+                event['evidence'] = f'{path.resolve()}:{line}'
+                if row.get('timestamp'):
+                    event['timestamp'] = row['timestamp']
+                events.append(event)
+            continue
         payload = row.get('payload', {}) if format == 'rollout' else row
         if not isinstance(payload, dict):
             raise ValueError(f'{path}:{line}: payload is not an object')
@@ -111,8 +219,14 @@ def extract(path, format):
         events.append(event)
     if not events:
         raise ValueError(f'{path}: no supported public events for {format}')
-    return {'path': str(path.resolve()), 'format': format, 'sha256': hashlib.sha256(data).hexdigest(),
-            'events': events, 'skipped_records': dict(skipped), 'warnings': sorted(warnings)}
+    source = {'path': str(path.resolve()), 'format': format, 'sha256': hashlib.sha256(data).hexdigest(),
+              'events': events, 'skipped_records': dict(skipped), 'warnings': sorted(warnings)}
+    if format == 'claude':
+        # Claude Code keeps subagent transcripts beside the parent as <session>/subagents/*.jsonl.
+        children = sorted(str(p.resolve()) for p in (path.parent / path.stem / 'subagents').glob('*.jsonl'))
+        if children:
+            source['child_sessions'] = children
+    return source
 
 
 def read_history(path):
@@ -133,7 +247,7 @@ def read_history(path):
         link, snapshot = record['session'], record['snapshot']
         if not isinstance(link, dict) or not isinstance(snapshot, dict):
             raise ValueError('History session and snapshot must be objects')
-        if link['format'] not in {'rollout', 'exec'} or not link['id'] or not Path(link['path']).is_absolute():
+        if link['format'] not in FORMATS or not link['id'] or not Path(link['path']).is_absolute():
             raise ValueError('Invalid history session link')
         start, end = link.get('from_line'), link['captured_through_line']
         if type(end) is not int or end < 1 or (start is not None and (type(start) is not int or not 1 <= start <= end)):
@@ -188,6 +302,11 @@ def prepare(paths, format, case, label, todos=(), history=None):
             count = len(path.read_text().splitlines())
             if any(r['session']['captured_through_line'] > count for r in history['records'] if r['session']['path'] == link['path']):
                 gaps.append(f'Linked session is shorter than its recorded checkpoint: {path}')
+    reviewed = {s['path'] for s in sources}
+    for source in sources:
+        for child in source.get('child_sessions', []):
+            if child not in reviewed:
+                gaps.append(f"Child session not extracted (add it with --session): {child}")
     captured = datetime.datetime.now(datetime.timezone.utc).isoformat()
     states = list(history['todo_snapshots']) if history else []
     for path in todos:
@@ -197,7 +316,7 @@ def prepare(paths, format, case, label, todos=(), history=None):
                        'scope': 'Current file at extraction time; not historical session state.'})
     packet = {'schema_version': 1, 'case_id': case['id'], 'captured_at': captured,
               'sources': sources, 'todo_snapshots': states,
-              'limitations': ['Public records only; no reasoning, system or developer messages.',
+              'limitations': ['Public records only; no reasoning/thinking, system, developer or injected context messages.',
                               'No inferred skill invocations, parent relationships, action steps or success.',
                               'Source line numbers are evidence references, not useful-action steps.',
                               'Coverage and task boundaries require review, including any child sessions.',
@@ -218,7 +337,7 @@ def prepare(paths, format, case, label, todos=(), history=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--session', type=Path, action='append', default=[], help='Repeat for task continuations/child sessions, in review order')
-    parser.add_argument('--format', choices=['rollout', 'exec'], help='Required for explicit --session paths')
+    parser.add_argument('--format', choices=sorted(FORMATS), help='Required for explicit --session paths')
     parser.add_argument('--history', type=Path, help="One task's history.jsonl; loads its TODO versions and linked sessions")
     parser.add_argument('--suite', type=Path, default=DEFAULT_SUITE)
     parser.add_argument('--case-id', required=True)

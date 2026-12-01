@@ -57,6 +57,21 @@ class TaskHistoryTests(unittest.TestCase):
         self.assertFalse(any(obs['coverage'].values()))
         self.assertEqual(packet['gaps'], [])
 
+    def test_claude_session_identity_links_and_reloads(self):
+        raw = self.root / 'claude.jsonl'
+        raw.write_text('{"type":"permission-mode","sessionId":"claude-id"}\n'
+                       '{"type":"user","sessionId":"claude-id","uuid":"u","message":{"role":"user","content":"Go"}}\n')
+        result = task.checkpoint(self.todo, raw, 'claude', self.project, 'behaviour', 'Started', self.store)
+        self.assertEqual(result['session_id'], 'claude-id')
+        self.assertIn('(claude)', self.todo.read_text())
+        packet, _ = prepare([], None, CASE, 'test', history=read_history(Path(result['history'])))
+        self.assertEqual(packet['sources'][0]['format'], 'claude')
+        self.assertEqual(packet['gaps'], [])
+        empty = self.root / 'empty.jsonl'
+        empty.write_text('{"type":"user","message":{"role":"user","content":"Go"}}\n')
+        with self.assertRaises(ValueError):
+            task.session_identity(empty, 'claude')
+
     def test_several_tasks_share_session_without_merging_or_clearing_todos(self):
         old = self.checkpoint()
         old_bytes = self.todo.read_bytes()
