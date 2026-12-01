@@ -32,6 +32,9 @@ def session_identity(path, format):
             identity = payload.get('id') or payload.get('session_id')
         elif format == 'exec' and row.get('type') == 'thread.started':
             identity = row.get('thread_id')
+        elif format == 'claude' and 'sessionId' in row:
+            # Claude Code: every transcript record carries sessionId (subagent files carry the parent's).
+            identity = row.get('sessionId')
         else:
             continue
         if not isinstance(identity, str) or not identity.strip():
@@ -97,7 +100,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--todo', type=Path, required=True)
     parser.add_argument('--session', type=Path, required=True)
-    parser.add_argument('--format', choices=['rollout', 'exec'], default='rollout')
+    parser.add_argument('--format', choices=['rollout', 'exec', 'claude'], default='rollout')
     parser.add_argument('--project', type=Path, default=Path.cwd())
     parser.add_argument('--task-id', required=True)
     parser.add_argument('--reason', required=True)

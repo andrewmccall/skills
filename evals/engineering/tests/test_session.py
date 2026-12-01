@@ -64,6 +64,71 @@ class SessionTests(unittest.TestCase):
             self.assertEqual(packet['events'][-1]['kind'], 'turn.failed')
             self.assertNotIn('PRIVATE', json.dumps(packet))
 
+    def claude_fixture(self, temp):
+        """Synthetic Claude Code transcript; no real session content."""
+        path = Path(temp) / 'abc.jsonl'
+        base = {'sessionId': 'abc', 'cwd': temp, 'version': '2.0.0', 'gitBranch': 'main', 'isSidechain': False}
+
+        def record(kind, uuid, **fields):
+            return {'type': kind, 'uuid': uuid, 'timestamp': '2026-12-01T00:00:00Z', **base, **fields}
+        self.write(path, [
+            {'type': 'permission-mode', 'permissionMode': 'default', 'sessionId': 'abc'},
+            record('user', 'u1', message={'role': 'user', 'content': 'Fix the queue'}),
+            record('user', 'u2', isMeta=True, message={'role': 'user', 'content': [{'type': 'text', 'text': 'PRIVATE skill body'}]}),
+            record('user', 'u3', message={'role': 'user', 'content': '<command-name>/clear</command-name> PRIVATE'}),
+            record('assistant', 'a1', message={'role': 'assistant', 'model': 'claude-test', 'content': [{'type': 'thinking', 'thinking': 'PRIVATE'}]}),
+            record('assistant', 'a2', message={'role': 'assistant', 'content': [{'type': 'tool_use', 'id': 's1', 'name': 'Skill', 'input': {'skill': 'auto-drew'}}]}),
+            record('user', 'u4', message={'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': 's1', 'content': 'Launching skill'}]}),
+            record('assistant', 'a3', message={'role': 'assistant', 'content': [{'type': 'text', 'text': 'Running tests'}, {'type': 'tool_use', 'id': 't1', 'name': 'Bash', 'input': {'command': 'make test'}}]}),
+            record('user', 'u5', message={'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': 't1', 'is_error': True, 'content': [{'type': 'text', 'text': 'FAIL'}, {'type': 'image', 'source': 'PRIVATE'}]}, {'type': 'text', 'text': '<system-reminder>PRIVATE</system-reminder>'}]}),
+            record('system', 'c1', subtype='compact_boundary', content='Conversation compacted'),
+            record('user', 'u6', isCompactSummary=True, message={'role': 'user', 'content': 'This session is being continued from a previous conversation. PRIVATE summary'}),
+            record('assistant', 'a4', isSidechain=True, agentId='child', message={'role': 'assistant', 'content': [{'type': 'text', 'text': 'Child finding'}]}),
+            {'type': 'new-record', 'sessionId': 'abc', 'text': 'PRIVATE'},
+            {'type': 'api-request-blob', 'sessionId': 'abc', 'message': {'content': 'PRIVATE'}},
+        ])
+        child = Path(temp) / 'abc/subagents/agent-child.jsonl'
+        child.parent.mkdir(parents=True)
+        self.write(child, [record('user', 'k1', isSidechain=True, agentId='child', message={'role': 'user', 'content': 'Research the queue'})])
+        return path, child
+
+    def test_claude_public_events_and_gaps(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path, child = self.claude_fixture(temp)
+            before = path.read_bytes()
+            packet = session.extract(path, 'claude')
+            events = packet['events']
+            self.assertNotIn('PRIVATE', json.dumps(packet))
+            self.assertEqual(events[0]['kind'], 'session_meta')
+            self.assertEqual((events[0]['id'], events[0]['model'], events[0]['git_branch']), ('abc', 'claude-test', 'main'))
+            self.assertEqual([e['kind'] for e in events[1:]],
+                             ['message', 'tool_use', 'tool_result', 'message', 'tool_use', 'tool_result', 'message'])
+            skill = events[2]
+            self.assertEqual((skill['name'], skill['input']), ('Skill', {'skill': 'auto-drew'}))
+            self.assertEqual(skill['evidence'], str(path.resolve()) + ':6')
+            self.assertEqual(events[5]['name'], 'Bash')
+            self.assertEqual(events[5]['evidence'], events[4]['evidence'])
+            self.assertEqual((events[6]['call_id'], events[6]['output'], events[6]['is_error']), ('t1', 'FAIL', True))
+            self.assertEqual(events[-1], {**events[-1], 'text': 'Child finding', 'sidechain': True, 'agent_id': 'child'})
+            warnings = '\n'.join(packet['warnings'])
+            for expected in ['Compaction occurred', 'Sidechain', 'Unsupported claude record: new-record', 'Non-text tool result']:
+                self.assertIn(expected, warnings)
+            self.assertEqual(packet['child_sessions'], [str(child.resolve())])
+            self.assertEqual(path.read_bytes(), before)
+            case = {'id': 'case', 'outcome_criteria': []}
+            evidence, _ = session.prepare([path], 'claude', case, 'test')
+            self.assertEqual(evidence['gaps'], [f'Child session not extracted (add it with --session): {child.resolve()}'])
+            evidence, _ = session.prepare([path, child], 'claude', case, 'test')
+            self.assertEqual(evidence['gaps'], [])
+            self.assertTrue(evidence['sources'][1]['events'][1]['sidechain'])
+
+    def test_claude_rejects_invalid_message_shape(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'bad.jsonl'
+            self.write(path, [{'type': 'user', 'sessionId': 'abc', 'message': {'role': 'user', 'content': 7}}])
+            with self.assertRaises(ValueError):
+                session.extract(path, 'claude')
+
     def test_skeleton_cannot_score_success_and_todo_is_current_snapshot(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / 'session.jsonl'

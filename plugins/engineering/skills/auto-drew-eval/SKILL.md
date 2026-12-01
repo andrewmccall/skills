@@ -47,7 +47,9 @@ same store. Do not put outputs inside this skill or rely on the skills repositor
 
 - Run [session.py](scripts/session.py) when raw saved sessions are available. Supply
   `--history /absolute/task/history.jsonl` to recover that task's retained TODO
-  versions and linked sessions, or explicit session paths/format. Supply the
+  versions and linked sessions, or explicit session paths/format (`rollout` or
+  `exec` for Codex, `claude` for Claude Code; add Claude subagent transcripts
+  reported in `gaps` with further `--session`). Supply the
   suite/case; history supplies project/task identity. Attach current TODOs with
   `--todo` when useful. Review task boundaries in shared sessions and every
   reported gap; extraction never establishes success.
