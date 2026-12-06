@@ -2,7 +2,8 @@
 
 Use this index at a material decision, alongside the specialist routing in
 `SKILL.md`. Select the rows the actual work triggers and read those upstream leaf
-skills in full through normal discovery. Revisit selection when a proof exposes
+skills in full at `../../<leaf>/SKILL.md` from this file (beside the `auto-drew`
+folder); the Skill tool refuses them. Revisit selection when a proof exposes
 new work. A settled mechanical edit does not need the whole collection loaded.
 
 These are pointers to [Poteto's pstack principles](https://github.com/backnotprop/pstack#principles),
