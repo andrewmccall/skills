@@ -136,8 +136,12 @@ class SessionTests(unittest.TestCase):
             todo.write_text('- [x] Claimed done\n')
             self.write(path, [{'type': 'thread.started', 'thread_id': 'thread'}, {'type': 'turn.completed'}])
             suite = evaluate.load(SKILL / 'assets/scenarios.json')
-            case = suite['scenarios'][0]
+            case = dict(suite['scenarios'][0])
+            first, *rest = case['outcome_criteria']
+            case['outcome_criteria'] = [{'id': first, 'kind': 'intent', 'severity': 'critical'}, *rest]
             packet, obs = session.prepare([path], 'exec', case, 'test', [todo])
+            self.assertEqual(list(obs['outcome']), [first, *rest])
+            self.assertEqual(obs['cost'], {})
             self.assertFalse(obs['complete'])
             self.assertFalse(any(obs['coverage'].values()))
             self.assertEqual(obs['invocations'], [])

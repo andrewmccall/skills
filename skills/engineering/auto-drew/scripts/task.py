@@ -5,13 +5,32 @@ import datetime
 import hashlib
 import json
 import re
+import subprocess
 from pathlib import Path
+
+
+def project_identity(project):
+    """Map a Git worktree to its main checkout so every worktree shares one task store."""
+    project = project.expanduser().resolve()
+    try:
+        result = subprocess.run(['git', '-C', str(project), 'rev-parse', '--path-format=absolute',
+                                 '--git-common-dir', '--show-toplevel'], capture_output=True, text=True)
+    except OSError:
+        return project
+    lines = result.stdout.splitlines()
+    if result.returncode != 0 or len(lines) != 2:
+        return project
+    common, top = (Path(line).resolve() for line in lines)
+    if not project.is_relative_to(top):
+        return project
+    main = common.parent if common.name == '.git' else common
+    return main / project.relative_to(top)
 
 
 def task_directory(project, task_id, store=None):
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,63}', task_id):
         raise ValueError('Task id must be 1-64 lowercase letters/digits/hyphens')
-    project = project.expanduser().resolve()
+    project = project_identity(project)
     name = re.sub(r'[^a-zA-Z0-9._-]+', '-', project.name).strip('.-')[:64] or 'task'
     if name != project.name:
         name += '-' + hashlib.sha256(project.name.encode()).hexdigest()[:8]
@@ -44,7 +63,8 @@ def session_identity(path, format):
 
 
 def checkpoint(todo, session, format, project, task_id, reason, store=None, from_line=None):
-    todo, session, project = [p.expanduser().resolve() for p in [todo, session, project]]
+    todo, session = [p.expanduser().resolve() for p in [todo, session]]
+    project = project_identity(project)
     directory = task_directory(project, task_id, store)
     history = directory / 'history.jsonl'
     text = todo.read_text()

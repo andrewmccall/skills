@@ -143,6 +143,36 @@ class TaskHistoryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'identity/format mismatch'):
             prepare([], None, CASE, 'test', history=history)
 
+    def test_worktree_and_main_checkout_share_one_project_and_history(self):
+        def git(*args):
+            subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.com', *args],
+                           check=True, capture_output=True)
+        main = self.root / 'repo'
+        git('init', '-q', str(main))
+        git('-C', str(main), 'commit', '--allow-empty', '-qm', 'init')
+        worktree = self.root / 'agent-worktree'
+        git('-C', str(main), 'worktree', 'add', '-q', str(worktree))
+        (worktree / 'sub').mkdir()
+        self.assertEqual(task.project_identity(worktree), main.resolve())
+        self.assertEqual(task.project_identity(worktree / 'sub'), main.resolve() / 'sub')
+        self.assertEqual(task.task_directory(worktree, 'behaviour', self.store),
+                         task.task_directory(main, 'behaviour', self.store))
+        self.assertEqual(review_directory(worktree, 'behaviour', 'run', self.store).parent,
+                         task.task_directory(main, 'behaviour', self.store))
+        todo = worktree / 'TODO.md'
+        todo.write_text('# Task: behaviour\n')
+        from_worktree = task.checkpoint(todo, self.raw, 'exec', worktree, 'behaviour', 'Slice', self.store)
+        from_main = task.checkpoint(self.todo, self.raw, 'exec', main, 'behaviour', 'Slice', self.store)
+        self.assertEqual(from_worktree['history'], from_main['history'])
+        history = read_history(Path(from_main['history']))
+        self.assertEqual({r['project'] for r in history['records']}, {str(main.resolve())})
+        script = EVAL / 'scripts/session.py'
+        result = subprocess.run([sys.executable, str(script), '--history', from_main['history'],
+                                 '--case-id', 'queue-walkthrough', '--label', 'review',
+                                 '--store', self.store, '--project', worktree],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_installed_helpers_run_from_another_project_with_task_not_case_layout(self):
         installed = self.root / 'installed'
         for source in [CORE, EVAL]:

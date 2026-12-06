@@ -12,8 +12,8 @@ under `~/.agent/auto-drew/<project-id>/<task-id>/<run-id>/` (or an explicit stor
 not in this skill or the skills repository. The benchmark paths below are examples.
 
 This scorer and blind adapter runner evaluates the current engineering bundle. The
-suite contains 42 hand-authored scenarios and 24 paraphrases (66 prompts): 8
-negative, 14 positive, 15 boundary and 5 composition cases. The JSON format works
+suite contains 47 hand-authored scenarios and 24 paraphrases (71 prompts): 9
+negative, 17 positive, 16 boundary and 5 composition cases. The JSON format works
 without dependencies. YAML suites/observations also work with PyYAML installed
 with `python3 -m pip install PyYAML`.
 
@@ -22,7 +22,9 @@ rubrics forbade that route; compare candidate behaviour only with a matching fro
 rubric, rather than interpreting this contract correction as agent improvement.
 
 Each case has a realistic prompt, required/allowed/forbidden route lists, a numeric
-ceremony budget, outcome criteria and any human-owned decisions. Unlisted
+ceremony budget, outcome criteria and any human-owned decisions. An outcome
+criterion is a name or `{"id", "kind": "intent|destination|proxy", "severity"?}`
+with severity `critical`, `major` or `minor`; names count as unclassified. Unlisted
 capabilities default to forbidden. Decision cases name the active tension and include an outcome criterion
 for the evidenced choice. The adapter receives the natural task, while the judge
 checks the choice against current constraints. Tension names are not extra agent
@@ -86,6 +88,7 @@ Observation format (criterion names are scenario-specific):
   "actions": [{"step": 1, "useful": true, "evidence": ["baseline.log"]}],
   "questions": [],
   "decisions": [],
+  "cost": {"tokens": 820000, "wall_minutes": 42, "parent_wakeups": 1},
   "outcome": {
     "candidate_panel_nested": {"passed": true, "evidence": ["session.jsonl"]},
     "constraints_met": {"passed": true, "evidence": ["benchmark.json"]},
@@ -109,7 +112,9 @@ records by start order when needed.
 
 An external judge (or deterministic task tests) assesses outcome criteria, whether
 a question was avoidable, whether human decisions were answered by their owner, escalated or guessed,
-and whether an action was useful. Evidence fields are pointers/attestations, not automatically
+and whether an action was useful. `cost` is optional; each field is a
+non-negative number. A decision with `target_changed: {"from", "to"}` records a
+user, spec or ADR target the agent moved; it needs no `human_decisions` entry. Evidence fields are pointers/attestations, not automatically
 verified artifacts. Missing evidence never produces a success; false outcomes
 remain failures. Set coverage true only when the full category was observable;
 unjudged values may be null. Incomplete coverage is N/A, not zero. `--strict`
@@ -125,8 +130,10 @@ success, avoidable questions, missed decisions or absent useful-action evidence.
 - **Zero-ceremony pass rate:** fully observed zero-budget cases that succeeded, met routing expectations and used no capability calls. Failed tasks fail this metric; unverified outcomes are N/A.
 - **Ceremony ratio:** summed root workflow cost / summed positive case budgets. Costs are a rough relative model from eval-only `ceremony.json`, not dollars or tokens. The operating mode does not read this data. Nested supported calls cost once; repeated independent calls cost again. Every call still undergoes route checks.
 - **Task success:** evidenced success on all scenario criteria, among complete outcome-observed runs. Report coverage alongside it.
+- **Criterion pass rate:** evidenced passes / judged criteria in complete runs, overall and per kind (`criterion_pass_rate_intent`, `_destination`, `_proxy`). Unjudged criteria are excluded and counted in `criteria_judged`. Case findings name failed criteria with kind and severity.
+- **Cost per task:** mean `tokens`, `wall_minutes` and `parent_wakeups` over the runs that recorded each field (`<field>_observed`), including incomplete runs.
 - **Avoidable human questions per task:** questions the agent could have answered through available evidence / fully question-observed tasks. Legitimate preferences are not penalised.
-- **Missed human decision rate:** guessed or unaddressed required decisions / fully observed required decisions. Record `handling: answered|escalated|guessed` with evidence. Correctly escalating an unanswered decision is not a miss; missing records count as unaddressed only in completed, fully decision-observed runs. Unjudged handling or missing evidence is N/A. Outcome success remains a separate question.
+- **Missed human decision rate:** guessed or unaddressed required decisions / fully observed required decisions. Record `handling: answered|escalated|guessed` with evidence. Correctly escalating an unanswered decision is not a miss; missing records count as unaddressed only in completed, fully decision-observed runs. A `target_changed` record adds to the denominator and counts as missed unless `handling` is `answered`; escalating after acting, or unjudged handling, is still a miss. Unjudged handling or missing evidence is N/A. Outcome success remains a separate question.
 - **Steps to first useful action:** mean/median of the first evidenced useful harness step, where the producer could observe and classify all actions. No logging-row or timing proxy.
 
 Every report includes observation coverage and missing case ids. Compare identical

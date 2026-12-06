@@ -90,16 +90,19 @@ action should reduce relevant uncertainty or move the task toward done.
 - **Define Done:** translate the request into observable behaviour and constraints.
   For spec-led work, derive slice criteria from the source acceptance scenarios,
   retaining source references and justified exclusions. Distinguish the slice's
-  proof from the requested destination. A first proof settles only the questions
-  it exercises; the user's scope determines which remaining work is authorised.
+  proof from the requested destination. For a defect seen in the running product,
+  done names where it was seen (for example production or a store build) and the
+  report says whether the fix runs there yet. A first proof settles only the
+  questions it exercises; the user's scope determines which remaining work is
+  authorised.
   Include repository-required documentation and decision records in done criteria.
   Reconcile retained alternatives, reviews and implementation changes with the
   project's durable records, preserving material tradeoffs and revisit conditions.
-  These criteria govern delivery. `auto-drew-eval` can assess the work afterward;
-  invoking it or obtaining a rubric score is not a delivery requirement.
-  Use the user's existing criteria when sufficient. Ask about consequential
-  requirements, preferences or trade-offs only when they belong to the human and
-  remain unresolved. Carry forward prior answers and authorization.
+  Use the user's existing criteria when sufficient. A target set by the user, a
+  spec or an ADR is human-owned: report a missed target as a finding, and escalate
+  a change to it before making it. Ask about consequential requirements,
+  preferences or trade-offs only when they belong to the human and remain
+  unresolved. Carry forward prior answers and authorization.
 - **Choose Work:** take the smallest useful, verifiable slice. Avoid detailed
   speculative plans while uncertainty is high. Before narrowing the work, identify
   unresolved decisions that could invalidate the slice or prevent the requested
@@ -114,6 +117,10 @@ action should reduce relevant uncertainty or move the task toward done.
   existing test contracts before choosing to extend, alter or separate it. Keep
   required permissions and terminal behaviour intact; integrate the scenario
   with existing verification entry points and share only matching prerequisites.
+  Exercise each changed failure path for real (a focused failure or controlled
+  rerun) or report it unverified. An intermittent-failure fix states the clean-run
+  count that bounds the old rate: about 3/p runs at 95 % confidence for failure
+  rate p (60 for a 1-in-20 flake).
   A failed experiment may send you back to Understand or Define Done.
 
 ## Durable state
@@ -163,8 +170,9 @@ separate task files unless one writer is explicitly established.
 
 Create/update the TODO before the first substantive change, after a verified
 slice, when requirements/decisions/blockers change, and before handing off or
-reporting completion. Mark items done only with evidence. Then run this skill's
-[task.py](scripts/task.py) at those boundaries, using its absolute discovered path:
+reporting completion. Mark items done only with evidence. At those boundaries run
+this skill's [task.py](scripts/task.py) by its absolute discovered path; a handoff
+or completion report is complete once its checkpoint has run:
 
 ```sh
 python3 /installed/auto-drew/scripts/task.py \
@@ -176,12 +184,12 @@ python3 /installed/auto-drew/scripts/task.py \
 Use `--format rollout` (Codex saved session), `exec` (`codex exec --json`) or
 `claude` (Claude Code `~/.claude/projects/<project-slug>/<session-id>.jsonl`).
 The helper adds Task history and Sessions links to the TODO and retains its
-versions plus checkpoint reasons under `~/.agent/auto-drew/<project-id>/<task-id>/`.
+versions plus checkpoint reasons under `~/.agent/auto-drew/<project-id>/<task-id>/`;
+a Git worktree shares its main checkout's project id.
 Use the same task ID/project/store on continuation; one session may appear in
 several tasks' histories. Supply `--from-line` only for a known task-start line;
 omit rather than guess. `--store` overrides the shared root. Read
 [session evidence guidance](references/tracing.md) for recovery and limitations.
-This runs at useful state boundaries, not after every skill or tool call.
 
 Use only an explicitly available session identity/path; do not scan unrelated
 sessions to guess it. If saved sessions or the helper are unavailable, maintain
@@ -273,10 +281,9 @@ authorised task TODO, retaining each task's identity and evidence. Continue each
 unfinished in-scope criterion; defer it only when the user changes scope or an
 observed blocker prevents progress. Continue independent work around blockers.
 Keep unrelated tasks separate. Report what changed, verification evidence and
-material limitations. Record the tested revision; exercise failure handling
-changed after a successful run with a focused failure check or a controlled rerun.
-A plan, generated test, green build or another agent's summary alone does not
-prove user-visible behaviour. Report unverified criteria honestly.
+material limitations. Record the tested revision. A plan, generated test, green
+build or another agent's summary alone does not prove user-visible behaviour.
+Report unverified criteria honestly.
 
 ## Improve from evidence
 

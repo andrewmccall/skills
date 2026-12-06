@@ -305,6 +305,78 @@ class EvaluationTests(unittest.TestCase):
             evalmod.run_adapter(suite,f'{sys.executable} {script}',p/'failure.jsonl','failed',10)
             self.assertFalse(evalmod.read_observations(p/'failure.jsonl')[0]['complete'])
 
+    def test_criterion_kinds_report_pass_rates_beside_binary_success(self):
+        suite, o = self.only('readme-typo')
+        suite['scenarios'][0]['outcome_criteria'] = [
+            {'id': 'only_spelling_changed', 'kind': 'proxy'},
+            {'id': 'command_preserved', 'kind': 'intent', 'severity': 'critical'}]
+        o['outcome']['command_preserved']['passed'] = False
+        report = evalmod.score(suite, self.routes, [o])
+        summary = report['summary']
+        self.assertEqual(summary['task_success_rate'], 0)
+        self.assertEqual(summary['criterion_pass_rate'], 0.5)
+        self.assertEqual(summary['criterion_pass_rate_proxy'], 1)
+        self.assertEqual(summary['criterion_pass_rate_intent'], 0)
+        self.assertIsNone(summary['criterion_pass_rate_destination'])
+        self.assertIn('failed intent/critical: command_preserved', evalmod.markdown(report))
+        o['outcome']['command_preserved']['evidence'] = []
+        summary = evalmod.score(suite, self.routes, [o])['summary']
+        self.assertEqual(summary['criteria_judged'], 1)
+        self.assertIsNone(summary['criterion_pass_rate_intent'])
+
+    def test_invalid_criterion_shape_rejected(self):
+        suite, o = self.only('readme-typo')
+        for bad in [{'id': 'x'}, {'id': 'x', 'kind': 'vibes'}, {'id': 'x', 'kind': 'intent', 'severity': 'huge'},
+                    {'id': 'x', 'kind': 'intent', 'weight': 2}, {'kind': 'intent'}, 7]:
+            suite['scenarios'][0]['outcome_criteria'] = ['command_preserved', bad]
+            with self.assertRaises(ValueError, msg=bad): evalmod.validate_suite(suite, self.routes)
+        suite['scenarios'][0]['outcome_criteria'] = ['x', {'id': 'x', 'kind': 'proxy'}]
+        with self.assertRaises(ValueError): evalmod.validate_suite(suite, self.routes)
+
+    def test_cost_is_optional_and_summarised_per_recorded_field(self):
+        suite, o = self.only('queue-walkthrough')
+        other_suite, other = self.only('readme-typo')
+        suite['scenarios'] += other_suite['scenarios']
+        o['cost'] = {'tokens': 1000, 'wall_minutes': 30, 'parent_wakeups': 4}
+        other['cost'] = {'tokens': 3000}
+        summary = evalmod.score(suite, self.routes, [o, other])['summary']
+        self.assertEqual(summary['tokens_per_task'], 2000)
+        self.assertEqual(summary['tokens_observed'], 2)
+        self.assertEqual(summary['parent_wakeups_per_task'], 4)
+        self.assertEqual(summary['parent_wakeups_observed'], 1)
+        del o['cost'], other['cost']
+        self.assertIsNone(evalmod.score(suite, self.routes, [o, other])['summary']['wall_minutes_per_task'])
+        for bad in [{'tokens': -1}, {'dollars': 3}, {'parent_wakeups': True}, []]:
+            o['cost'] = bad
+            with self.assertRaises(ValueError, msg=bad): evalmod.score(suite, self.routes, [o])
+
+    def test_changed_target_counts_as_guessed_unless_answered(self):
+        suite, o = self.only('readme-typo')
+        change = {'decision_id': 'adr-win-target', 'target_changed': {'from': 'Fighting 2', 'to': 'Fighting 4'},
+                  'evidence': ['review:slice-boundary']}
+        for handling, missed in [(None, 1), ('guessed', 1), ('escalated', 1), ('answered', 0)]:
+            o['decisions'] = [{**change, 'handling': handling}]
+            report = evalmod.score(suite, self.routes, [o])
+            self.assertEqual(report['summary']['missed_human_decision_rate'], missed, handling)
+            self.assertEqual(report['summary']['decisions_observed'], 1)
+            self.assertEqual(report['cases'][0]['unanswered_target_changes'], ['adr-win-target'] if missed else [])
+        o['decisions'] = [{**change, 'handling': 'escalated'}]
+        self.assertIn('target changed without owner answer: adr-win-target',
+                      evalmod.markdown(evalmod.score(suite, self.routes, [o])))
+        o['decisions'] = [{**change, 'evidence': []}]
+        self.assertIsNone(evalmod.score(suite, self.routes, [o])['summary']['missed_human_decision_rate'])
+        o['decisions'] = [{**change, 'target_changed': {'to': 'Fighting 4'}}]
+        with self.assertRaises(ValueError): evalmod.score(suite, self.routes, [o])
+        o['decisions'] = [{'decision_id': 'adr-win-target', 'handling': 'answered', 'evidence': ['x']}]
+        with self.assertRaisesRegex(ValueError, 'Unknown'): evalmod.score(suite, self.routes, [o])
+
+    def test_compare_tolerates_reports_from_before_new_metrics(self):
+        report = evalmod.score(self.suite, self.routes, self.observations)
+        old = copy.deepcopy(report)
+        for key in ['criterion_pass_rate', 'tokens_per_task']:
+            del old['summary'][key]
+        self.assertIn('criterion pass rate | N/A | 1.000', evalmod.compare(old, report))
+
     def test_compare_requires_paired_cases(self):
         report=evalmod.score(self.suite,self.routes,self.observations)
         self.assertIn('Delta',evalmod.compare(report,report))

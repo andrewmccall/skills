@@ -28,7 +28,8 @@ judgement and the retro/retest loop. Read [scoring](references/scoring.md) for t
 observation schema, metrics, contract checks and adapter/comparison commands.
 Choose an existing [scenario](assets/scenarios.json) only when it matches the
 task; otherwise write a small task-specific suite in the review artifacts.
-Freeze the decision-point rubric before comparing versions.
+Freeze the rubric from the task's done criteria as first written, before reading
+outcomes, and keep it fixed across compared versions.
 
 ## Run and judge
 
@@ -37,13 +38,14 @@ Python scripts by absolute path when the working directory is the target project
 
 Store review artifacts under `~/.agent/auto-drew/<project-id>/<task-id>/<run-id>/`,
 outside the skill installation and working checkout. `session.py` defaults to this
-layout: project identity includes a hash of its resolved path and each run gets a
-new timestamp. Use `--project` when the current directory is not the target project.
+layout: project identity hashes the main checkout's path (a Git worktree maps to
+it) and each run gets a new timestamp. Use `--project` when the current directory
+is not the target project.
 Use `--store` for another shared root or `--output` for an explicit new directory.
 Keep a custom suite beside the task's runs; write `review.md`, `report.md` and
 `score.json` in the selected run directory, and comparisons beside the paired runs.
 For existing observations without extraction, create a fresh directory in the
-same store. Do not put outputs inside this skill or rely on the skills repository.
+same store.
 
 - Run [session.py](scripts/session.py) when raw saved sessions are available. Supply
   `--history /absolute/task/history.jsonl` to recover that task's retained TODO
@@ -61,12 +63,13 @@ same store. Do not put outputs inside this skill or rely on the skills repositor
   `score` for the judged observations, emitting Markdown and JSON reports. Its
   default assets resolve relative to this skill. Use `--strict` only for a fully
   judged regression gate. Read outcomes and coverage before interpreting metrics.
+- Run [rework.py](scripts/rework.py) for a rescore N days after merge (14 by
+  default): it reports the task's commits whose lines later fixes rewrote.
 - Use `compare` when paired baseline/candidate reports cover the same cases and
   comparable starting state, inputs, models and tools. Use `run` only with a real
   supplied adapter and repository fixtures within the authorised experiment scope;
   it launches that adapter, so it is not an offline scoring command.
 
-JSON needs only Python's standard library; install PyYAML only when YAML is needed.
 Keep raw evidence private by default. Source references and retained TODO versions
 do not restore historical dirty code, external services or model state. Never
 claim behaviour improved merely because synthetic fixtures or rescoring passed.

@@ -177,10 +177,13 @@ the TODO alone cannot recreate every action or earlier dirty code.
 
 Invoke `$auto-drew-eval` to run the bundled extraction/scoring scripts and choose
 retro/reflect when required. Review artifacts live in `~/.agent/auto-drew/`, grouped
-by project, task and run, with an explicit path override. Follow [Evaluate real engineering sessions](../skills/engineering/auto-drew-eval/references/session-review.md)
+by project (a Git worktree files under its main checkout), task and run, with an
+explicit path override. Follow [Evaluate real engineering sessions](../skills/engineering/auto-drew-eval/references/session-review.md)
 to extract public evidence offline, judge a task-specific rubric, generate a report
-and feed observed friction into retro. Test a proposed harness change on paired
-tasks before claiming improvement. Routine trace calls are not required.
+and feed observed friction into retro. Criteria carry a kind (intent, destination
+or proxy) so a merged-and-green proxy pass cannot hide a missed intent; `rework.py`
+rescores a task N days after merge from later fixes. Test a proposed harness change
+on paired tasks before claiming improvement. Routine trace calls are not required.
 
 If you installed the former `setup-auto-drew`, use the skills CLI to remove that
 old name in the matching project/global scope and add `auto-drew-setup`. Inspect
