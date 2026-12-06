@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "40 hand-authored engineering scenarios; variants hide no labels in natural prompts. Outcome judgments need evidence, not route matching.",
+  "description": "Hand-authored engineering scenarios; variants hide no labels in natural prompts. Outcome judgments need evidence, not route matching.",
   "scenarios": [
     {
       "id": "readme-typo",

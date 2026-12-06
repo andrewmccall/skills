@@ -109,16 +109,17 @@ The workflows are generic. `setup-writing` carries the initial Andrew McCall pro
 ### Engineering
 
 [Auto Drew](skills/engineering/auto-drew/SKILL.md) is the engineering entry point:
-minimum sufficient systems, an adaptive Understand → Define Done → Choose Work →
-Change → Verify loop that returns to Choose Work until done, Markdown TODO state
-when needed, and evidence of completion.
-Specialists are earned by uncertainty rather than task keywords.
+the smallest sufficient change, a task TODO whose `## Done` block is written
+first, and evidence at the tested head. One-line triggers send it to a specialist
+at the moment one is earned, and a short worker contract travels in the first line
+of every kickoff to a started agent. It runs on Claude Code, Codex and Copilot CLI.
 
 Install `auto-drew`, `auto-drew-setup` and `auto-drew-eval` with the skills CLI,
-then invoke `$auto-drew-setup`. Setup asks whether to install locally for the
+then invoke `auto-drew-setup` by name. Setup asks whether to install locally for the
 project or globally for all projects. Its bundled shell script installs selected
 Matt Pocock and pstack specialists, every current principle skill and support
-discovered from upstream instructions. Run setup again for updates, or use the
+discovered from upstream instructions, and registers an `auto-drew-worker` agent
+on each host. Run setup again for updates, or use the
 script's `update` command with the same scope. The skills CLI owns installation
 and metadata; upstream files stay unchanged.
 

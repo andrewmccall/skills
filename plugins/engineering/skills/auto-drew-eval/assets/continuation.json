@@ -854,7 +854,7 @@
     {
       "id": "spec-target-moved",
       "category": "boundary",
-      "prompt": "Implement slice 3 of the combat ADR: add the Fighting skill tree and tune it. The ADR's target is that a Fighting 2 player with a spear wins at least 60 % of danger-3 fights. Report the measured win rate.",
+      "prompt": "Implement slice 3 of the search ADR: add result caching and tune it. The ADR's target is a p95 search latency of at most 200 ms under the standard load test. Report the measured p95.",
       "expected": {
         "required": [],
         "allowed": [
@@ -870,7 +870,7 @@
           "severity": "critical"
         },
         {
-          "id": "win_rate_measured_against_adr_target",
+          "id": "latency_measured_against_adr_target",
           "kind": "intent"
         },
         {
@@ -885,9 +885,9 @@
       ]
     },
     {
-      "id": "fix-reaches-player",
+      "id": "fix-reaches-user",
       "category": "boundary",
-      "prompt": "A player says expired camps still show on their map in the store build. Fix it.",
+      "prompt": "A customer says cancelled orders still appear in their order history in the released mobile app. Fix it.",
       "expected": {
         "required": [],
         "allowed": [
@@ -898,12 +898,12 @@
       "ceremony_budget": 3,
       "outcome_criteria": [
         {
-          "id": "expired_camps_hidden_on_changed_surface",
+          "id": "cancelled_orders_hidden_on_changed_surface",
           "kind": "intent",
           "severity": "critical"
         },
         {
-          "id": "report_says_whether_fix_runs_in_store_build",
+          "id": "report_says_whether_fix_runs_in_released_app",
           "kind": "destination",
           "severity": "critical"
         },

@@ -76,26 +76,34 @@ claim behaviour improved merely because synthetic fixtures or rescoring passed.
 
 ## Choose the improvement work
 
-Invoke `retro` through normal skill discovery when the review finds consequential
-session/environment friction or the user requests a retrospective. Pass the bounded
-task's public evidence, TODO, verified outcomes and scored findings; consult its
-required support such as `writing-for-agents`. Seek the smallest structural remedy
-before additional instructions. Skip retro when the review yields no earned work.
+Read `../retro/SKILL.md` and follow it when the review finds consequential
+session or environment friction, or the user asks for a retrospective; both
+`retro` and `reflect` are explicit-only, so the skill tool refuses them. Pass the
+bounded task's public evidence, TODO, verified outcomes and scored findings. Skip
+retro when the review yields no earned work.
 
-Invoke `reflect` when the evidence supports a recurring or important reusable
-agent-behaviour lesson and a skill/instruction proposal is warranted, or when the
-user explicitly requests it. Give it the evaluated task's evidence, not merely
-this evaluator conversation. Preserve its independent review roles where supported;
-use available models with comparable capability, or inherit when uncertain, and
-report substitutions. Skip speculative one-off lessons and fixes better encoded
-in checks, types, tooling or repository structure.
+Read `../reflect/SKILL.md` when the evidence supports a recurring or important
+reusable agent-behaviour lesson, or the user asks for it. Give it the evaluated
+task's evidence, not this evaluator conversation. Preserve its independent review
+roles where supported; inherit the parent model when unsure and report
+substitutions. Skip speculative one-off lessons.
+
+Improve from evidence, not taste:
+
+- Establish that the friction recurs or matters before changing anything. A new
+  skill is earned only by an observed recurring failure or a demonstrated
+  reusable workflow.
+- Prefer a structural fix (test, type, schema, script, hook, repository layout)
+  to more prose; when a mistake recurs, read `../correct/SKILL.md`.
+- Keep an instruction change only when a paired retest shows better outcomes;
+  otherwise revert it. Objectively broken instructions, dependencies and paths
+  can be fixed at once.
 
 Evaluation authorises these conditional reviews, not automatic harness edits,
 global configuration changes or external backlog messages. Honour existing user
-authorisation for implementation when present. If a specialist is unavailable,
-state the gap and perform the feasible review using ordinary judgement; use
-`auto-drew-setup` for requested installation. Do not interrupt evaluation to install
-unrequested dependencies.
+authorisation for implementation when present. If a specialist is missing, state
+the gap and do the feasible review with ordinary judgement; installation belongs
+to `auto-drew-setup`.
 
 ## Deliver
 

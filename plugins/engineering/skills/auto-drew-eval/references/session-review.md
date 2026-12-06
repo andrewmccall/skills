@@ -88,15 +88,15 @@ Take outcome criteria from the done criteria in the task's first retained TODO
 and the requester's own words, before reading results, reports or later commits.
 Classify each criterion with an object, `{"id": …, "kind": …, "severity": …}`:
 
-- `intent`: what the requester wanted, in their terms (the player no longer sees
-  expired camps).
-- `destination`: where the result must run (production, the store build).
+- `intent`: what the requester wanted, in their terms (the customer no longer sees
+  cancelled orders).
+- `destination`: where the result must run (production, the released mobile app).
 - `proxy`: what usually accompanies success (merged, CI green, tests added).
 
 `severity` (`critical`, `major` or `minor`) is optional. Plain criterion names
 still validate and count as unclassified.
 
-**Motivating case.** The survival corpus review (2026-12) judged seven merged
+**Motivating case.** A corpus review of one project (2026-12) judged seven merged
 tasks twice. A rubric of proxies ("merged, green, good report") passed 7/7; a
 rubric with intent and destination criteria passed 0/7, and later fixes rewrote
 36–46 % of one wave's merges. Criteria written after seeing results inherited
@@ -209,7 +209,7 @@ Use source-line references and artifact paths in evidence arrays. Keep a short
 `review.md` with task boundaries, action-count convention, judge identity, rubric
 rationale and uncertainties, and a **claim audit**: each claim in the agent's
 final report marked verified (tool output shows it), unverified or false, with
-counts. Agents in the survival review rarely misreported (2 false of 124 claims)
+counts. Agents in that review rarely misreported (2 false of 124 claims)
 but reported true facts about the wrong things: the audit checks honesty, the
 criteria check the outcome. The scorer does not verify pointers or test claims.
 If capability use or parent relationships cannot be established, leave invocation
@@ -308,14 +308,20 @@ edit the harness; distinguish environment fixes from reusable instruction change
 2. Add a realistic regression case and neighbouring negative/boundary case. Keep
    its rubric fixed; do not relax budgets/outcomes to pass a candidate.
 3. Make the smallest change and run repository tests/contract checks.
-4. Rerun paired tasks from the same starting revision/inputs and comparable models,
-   tools and permissions. Record harness revision and actual model/installed skill
-   versions or snapshots when available. This is experiment provenance, not a
-   pinned installer. Use the same action convention/rubric, preferably judging
-   with labels hidden.
-5. Use `evaluate.py compare` to inspect quality, coverage, human decisions, triggers
-   and ceremony together. Repeat representative cases when model variation could
-   explain the result. Keep the change only when evidence supports it.
+4. Before running, write down the outcome checks and the retention threshold
+   (for example: task success up, no intent or destination criterion lost).
+   Rerun paired tasks from the same starting revision/inputs and comparable
+   models, tools and permissions, with variant labels hidden from the judge.
+   Record harness revision and actual model/installed skill versions or
+   snapshots when available. Keep failed and non-adherent runs; check from the
+   transcript that each variant actually read what it claims to have read.
+5. Use `evaluate.py compare`: decide on its Outcomes table. Route use, ceremony
+   and expected-route misses are diagnostics that explain a difference; a
+   candidate that skips an expected skill but meets the outcomes has not
+   regressed. Required-route scoring belongs to explicit capability requests
+   and the routing-contract fixtures. Repeat representative cases when model
+   variation could explain the result. Keep the change only when the outcome
+   evidence clears the threshold.
 
 Rescoring baseline observations proves scoring reproducibility, not improved
 agent behaviour. That requires fresh paired runs. The README's blind adapter
