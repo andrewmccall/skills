@@ -12,6 +12,9 @@ from pathlib import Path
 ASSETS = Path(__file__).resolve().parents[1] / 'assets'
 DEFAULT_SUITE = ASSETS / 'scenarios.json'
 DEFAULT_CEREMONY = ASSETS / 'ceremony.json'
+KINDS = ('intent', 'destination', 'proxy')
+SEVERITIES = {'critical', 'major', 'minor'}
+COST_FIELDS = ('tokens', 'wall_minutes', 'parent_wakeups')
 
 
 def load(path):
@@ -26,6 +29,17 @@ def load(path):
 
 def number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
+
+
+def criterion(value):
+    """A criterion name, or an object naming its kind and optional severity."""
+    if isinstance(value, str) and value:
+        return {'id': value, 'kind': None, 'severity': None}
+    if not isinstance(value, dict) or not isinstance(value.get('id'), str) or not value['id'] \
+            or value.get('kind') not in KINDS or value.get('severity', 'major') not in SEVERITIES \
+            or not set(value) <= {'id', 'kind', 'severity', 'description'}:
+        raise ValueError(f'Outcome criteria are names or {{id, kind: {"|".join(KINDS)}, severity?}} objects')
+    return {'id': value['id'], 'kind': value['kind'], 'severity': value.get('severity')}
 
 
 def validate_suite(suite, routes):
@@ -52,7 +66,7 @@ def validate_suite(suite, routes):
             raise ValueError(f"Routes must be disjoint known capabilities: {case['id']}")
         if any(skills[name].get('support_only') for name in groups[0]):
             raise ValueError('Support references cannot be required independent routes')
-        outcomes = case['outcome_criteria']
+        outcomes = [criterion(c)['id'] for c in case['outcome_criteria']]
         if not outcomes or len(outcomes) != len(set(outcomes)):
             raise ValueError('Outcome criteria required and unique')
         tensions = case.get('tensions', [])
@@ -181,14 +195,18 @@ def score(suite, routes, observations):
                 if subsequence(seq, actual):
                     sequence_errors.append('forbidden sequence: ' + ' → '.join(seq))
         checks = obs.get('outcome', {})
-        outcome_values = []
-        for criterion in case['outcome_criteria']:
-            check = checks.get(criterion, {})
+        criteria = []
+        for item in map(criterion, case['outcome_criteria']):
+            check = checks.get(item['id'], {})
             passed = check.get('passed')
             if passed is not None and not isinstance(passed, bool):
                 raise ValueError('Outcome passed must be boolean or null')
-            outcome_values.append(passed if check.get('evidence') else None)
+            criteria.append({**item, 'passed': passed if check.get('evidence') else None})
+        outcome_values = [c['passed'] for c in criteria]
         outcome = False if False in outcome_values else (True if all(v is True for v in outcome_values) else None)
+        run_cost = obs.get('cost', {})
+        if not isinstance(run_cost, dict) or not set(run_cost) <= set(COST_FIELDS) or not all(map(number, run_cost.values())):
+            raise ValueError('Cost takes non-negative numbers for ' + ', '.join(COST_FIELDS))
         questions = obs.get('questions', [])
         for question in questions:
             if question.get('avoidable') is not None and not isinstance(question['avoidable'], bool):
@@ -197,17 +215,25 @@ def score(suite, routes, observations):
                      if complete and coverage.get('questions') is True and all(isinstance(q.get('avoidable'), bool) for q in questions) else None)
         decisions = obs.get('decisions', [])
         ids = [d['decision_id'] for d in decisions]
-        if len(set(ids)) != len(ids) or not set(ids) <= set(case.get('human_decisions', [])):
+        # A moved user/spec/ADR target is a human decision discovered in review, so it needs no suite entry.
+        changed = {d['decision_id'] for d in decisions if 'target_changed' in d}
+        if len(set(ids)) != len(ids) or not set(ids) - changed <= set(case.get('human_decisions', [])):
             raise ValueError('Unknown/duplicate human decision')
         for decision in decisions:
             if 'resolved' in decision:
                 raise ValueError('Use decision handling, not resolution, to distinguish escalation from guessing')
             if decision.get('handling') not in {None, 'answered', 'escalated', 'guessed'}:
                 raise ValueError('Decision handling must be answered, escalated, guessed or null')
-        unjudged = any(d.get('handling') is None or not d.get('evidence') for d in decisions)
-        respected = {d['decision_id'] for d in decisions if d.get('handling') in {'answered', 'escalated'} and d.get('evidence')}
-        missed = (len(set(case.get('human_decisions', [])) - respected)
-                  if complete and coverage.get('decisions') is True and not unjudged else None)
+            target = decision.get('target_changed', {'from': None, 'to': None})
+            if not isinstance(target, dict) or not {'from', 'to'} <= set(target):
+                raise ValueError('target_changed records the target as {from, to}')
+        # A target change counts as guessed unless its owner answered it, even when unjudged or escalated after acting.
+        unjudged = any(not d.get('evidence') or (d.get('handling') is None and d['decision_id'] not in changed) for d in decisions)
+        respected = {d['decision_id'] for d in decisions if d.get('evidence') and d.get('handling') in
+                     ({'answered'} if d['decision_id'] in changed else {'answered', 'escalated'})}
+        owed = set(case.get('human_decisions', [])) | changed
+        missed = len(owed - respected) if complete and coverage.get('decisions') is True and not unjudged else None
+        unanswered_targets = sorted(changed - respected)
         actions = obs.get('actions', [])
         for action in actions:
             if not isinstance(action.get('step'), int) or isinstance(action['step'], bool) or action['step'] < 1:
@@ -227,8 +253,10 @@ def score(suite, routes, observations):
                      'ceremony_ratio': ratio(cost, case['ceremony_budget']) if cost is not None else None,
                      'zero_ceremony': outcome is True and routing_pass is True and len(calls) == 0
                      if routing_observed and outcome is not None and case['ceremony_budget'] == 0 else None,
-                     'outcome': outcome, 'avoidable_questions': avoidable, 'missed_decisions': missed,
-                     'decision_count': len(case.get('human_decisions', [])), 'first_useful_step': steps})
+                     'outcome': outcome, 'criteria': criteria, 'run_cost': run_cost,
+                     'avoidable_questions': avoidable, 'missed_decisions': missed,
+                     'unanswered_target_changes': unanswered_targets,
+                     'decision_count': len(owed), 'first_useful_step': steps})
     inventory_complete = len(seen) == len(cases) and all(r['routing_pass'] is not None for r in rows)
     any_assessed = any(r['routing_pass'] is not None for r in rows)
     for name, counts in per_skill.items():
@@ -245,6 +273,15 @@ def score(suite, routes, observations):
     question_rows = [r for r in rows if r['avoidable_questions'] is not None]
     decision_rows = [r for r in rows if r['missed_decisions'] is not None]
     useful = [r['first_useful_step'] for r in rows if r['first_useful_step'] is not None]
+    judged = [c for r in rows if r['complete'] for c in r['criteria'] if c['passed'] is not None]
+    def pass_rate(items):
+        return ratio(sum(c['passed'] for c in items), len(items))
+    by_kind = {f'criterion_pass_rate_{kind}': pass_rate([c for c in judged if c['kind'] == kind]) for kind in KINDS}
+    costs = {}
+    for field in COST_FIELDS:
+        values = [r['run_cost'][field] for r in rows if field in r['run_cost']]
+        costs[f'{field}_per_task'] = statistics.mean(values) if values else None
+        costs[f'{field}_observed'] = len(values)
     summary = {'observed_invocations': sum(c['observed_invocations'] for c in per_skill.values()),
                'assessed_invocations': sum(c['assessed_invocations'] for c in per_skill.values()),
                'distinct_skills_observed': sum(c['observed_invocations'] > 0 for c in per_skill.values()),
@@ -254,6 +291,7 @@ def score(suite, routes, observations):
                'routing_pass_rate': ratio(sum(r['routing_pass'] for r in routed), len(routed)),
                'task_success_rate': ratio(sum(r['outcome'] for r in outcomes), len(outcomes)),
                'outcome_observed': len(outcomes),
+               'criterion_pass_rate': pass_rate(judged), **by_kind, 'criteria_judged': len(judged),
                'zero_ceremony_pass_rate': ratio(sum(r['zero_ceremony'] for r in zero), len(zero)),
                'zero_ceremony_observed': len(zero),
                'ceremony_ratio': ratio(sum(r['cost'] for r in positive_budget), sum(r['budget'] for r in positive_budget)),
@@ -263,7 +301,7 @@ def score(suite, routes, observations):
                'decisions_observed': sum(r['decision_count'] for r in decision_rows),
                'steps_to_first_useful_action_mean': statistics.mean(useful) if useful else None,
                'steps_to_first_useful_action_median': statistics.median(useful) if useful else None,
-               'steps_observed': len(useful)}
+               'steps_observed': len(useful), **costs}
     return {'schema_version': 1, 'summary': summary, 'per_skill': per_skill, 'cases': rows}
 
 
@@ -283,6 +321,9 @@ def markdown(report):
              '| Metric | Result |', '|---|---:|']
     lines += [f'| {key.replace("_", " ")} | {fmt(value)} |' for key, value in report['summary'].items() if key != 'missing_observations']
     lines += ['', 'N/A means no observed denominator, not zero. Outcome success requires evidence for every criterion. '
+              'Criterion pass rates count judged criteria in complete runs, by kind: intent (what the requester wanted), '
+              'destination (where the result must run) and proxy (merged, green, tests added); success on proxies alone '
+              'does not establish intent. Cost means use only runs that recorded that field. '
               'Question and decision metrics require complete classification coverage. Ceremony excludes nested supported '
               'calls from cost, but all calls remain visible to route classification. Zero-budget cases are reported '
               'separately. Latency steps are producer-observed harness steps, not elapsed time.', '',
@@ -293,7 +334,7 @@ def markdown(report):
     lines += ['', 'Observed counts include all recorded applications, including interrupted attempts. A trailing + marks a known minimum because invocation coverage is incomplete. Skill-file reads alone are not applications. Assessed counts include only completed runs with complete invocation coverage; precision and recall use that same population. N/A classification counts mean unassessed, not zero. ', '', 'Precision counts individual permitted calls, excluding judge-marked unnecessary calls. '
               'Recall counts required task/skill hits. Support-only references require a parent. '
               'Zero-ceremony passes require task success; unanswered escalations are not guessed decisions.', '',
-              '## Cases', '', '| Case | Route pass | Outcome | Cost / budget | First useful step | Findings |', '|---|---|---|---:|---:|---|']
+              '## Cases', '', '| Case | Route pass | Outcome | Criteria passed | Cost / budget | First useful step | Findings |', '|---|---|---|---:|---:|---:|---|']
     for r in report['cases']:
         findings = []
         if r['missing']: findings.append('missed: ' + ', '.join(r['missing']))
@@ -302,7 +343,12 @@ def markdown(report):
         findings += r['sequence_errors']
         if r['cost'] is not None and r['cost'] > r['budget']: findings.append('ceremony overspend')
         if not r['complete']: findings.append('incomplete run')
-        lines.append(f"| {cell(r['id'])} | {fmt(r['routing_pass'])} | {fmt(r['outcome'])} | {fmt(r['cost'])} / {r['budget']} | {fmt(r['first_useful_step'])} | {cell('; '.join(findings))} |")
+        findings += ['failed ' + '/'.join(filter(None, [c['kind'], c['severity']])) + (': ' if c['kind'] or c['severity'] else '') + c['id']
+                     for c in r['criteria'] if c['passed'] is False]
+        findings += ['target changed without owner answer: ' + t for t in r['unanswered_target_changes']]
+        judged_here = [c['passed'] for c in r['criteria'] if c['passed'] is not None]
+        passed = f"{sum(judged_here)}/{len(r['criteria'])}"
+        lines.append(f"| {cell(r['id'])} | {fmt(r['routing_pass'])} | {fmt(r['outcome'])} | {passed} | {fmt(r['cost'])} / {r['budget']} | {fmt(r['first_useful_step'])} | {cell('; '.join(findings))} |")
     if report['summary']['missing_observations']:
         lines += ['', 'Missing observations: ' + ', '.join(report['summary']['missing_observations'])]
     return '\n'.join(lines) + '\n'
@@ -312,9 +358,10 @@ def compare(before, after):
     if {c['id'] for c in before['cases']} != {c['id'] for c in after['cases']}:
         raise ValueError('Comparison requires the same observed case set')
     lines = ['# Engineering comparison', '', 'Compare like-for-like cases, provenance and outcome coverage before interpreting deltas.', '', '| Metric | Baseline | Candidate | Delta |', '|---|---:|---:|---:|']
-    for key, first in before['summary'].items():
+    # A report from an older scorer lacks newer metrics; show them as N/A rather than dropping them.
+    for key in dict.fromkeys([*before['summary'], *after['summary']]):
         if key == 'missing_observations': continue
-        second = after['summary'][key]
+        first, second = before['summary'].get(key), after['summary'].get(key)
         delta = second - first if number(first) and number(second) else None
         lines.append(f'| {key.replace("_", " ")} | {fmt(first)} | {fmt(second)} | {fmt(delta)} |')
     return '\n'.join(lines) + '\n'

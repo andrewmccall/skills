@@ -9,7 +9,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from evaluate import DEFAULT_SUITE, expand, load
+from evaluate import DEFAULT_SUITE, criterion, expand, load
 
 FORMATS = {'rollout', 'exec', 'claude'}
 
@@ -348,8 +348,8 @@ def prepare(paths, format, case, label, todos=(), history=None):
                    'provenance': 'session-review:' + ','.join(s['path'] for s in sources),
                    'complete': False,
                    'coverage': {k: False for k in ['invocations', 'actions', 'questions', 'decisions']},
-                   'invocations': [], 'actions': [], 'questions': [], 'decisions': [],
-                   'outcome': {c: {'passed': None, 'evidence': []} for c in case['outcome_criteria']}}
+                   'invocations': [], 'actions': [], 'questions': [], 'decisions': [], 'cost': {},
+                   'outcome': {criterion(c)['id']: {'passed': None, 'evidence': []} for c in case['outcome_criteria']}}
     return packet, observation
 
 
