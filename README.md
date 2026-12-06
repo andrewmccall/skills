@@ -116,12 +116,12 @@ of every kickoff to a started agent. It runs on Claude Code, Codex and Copilot C
 
 Install `auto-drew`, `auto-drew-setup` and `auto-drew-eval` with the skills CLI,
 then invoke `auto-drew-setup` by name. Setup asks whether to install locally for the
-project or globally for all projects. Its bundled shell script installs selected
-Matt Pocock and pstack specialists, every current principle skill and support
-discovered from upstream instructions, and registers an `auto-drew-worker` agent
-on each host. Run setup again for updates, or use the
-script's `update` command with the same scope. The skills CLI owns installation
-and metadata; upstream files stay unchanged.
+project or globally for all projects. Its bundled shell script installs the Matt
+Pocock, pstack and Diagram Design skills Auto Drew routes to, plus what those
+declare they need, each at the commit reviewed in a committed lock, and registers
+an `auto-drew-worker` agent on each host. The script's `update` command shows what
+changed upstream since the lock and moves it only with `--accept`. The skills CLI,
+pinned to one version, owns installation and metadata; upstream files stay unchanged.
 
 Use `$auto-drew-eval` to review sessions, run its bundled scripts and invoke
 retro/reflect when the evidence earns them.

@@ -12,10 +12,12 @@ installed for Codex alone is invisible to Claude Code.
 Then invoke `auto-drew-setup` by name (`/auto-drew-setup` in Claude Code and
 Copilot CLI, `$auto-drew-setup` in Codex); it is explicit-only. It asks whether to
 install locally for the current project or globally for all projects, unless you
-already chose a scope. Setup installs the engineering specialists including
-`diagram-design`, all current Poteto principle skills and support such as
-`writing-for-agents`, then verifies that each routed skill is readable at
-`../<name>/SKILL.md` from the installed `auto-drew`. It also registers an
+already chose a scope. Setup installs the upstream skills `auto-drew` and
+`auto-drew-eval` route to, such as `tdd`, `how` and `diagram-design`, plus the
+skills those declare they need, such as `writing-for-agents` for `retro`. Each
+comes from the commit recorded in the [upstream lock](#the-upstream-lock). Setup
+then checks the installed files against the lock and that each routed skill is
+readable at `../<name>/SKILL.md` from the installed `auto-drew`. It also registers an
 `auto-drew-worker` agent for each host: `~/.claude/agents/` (Claude Code),
 `$CODEX_HOME/agents/` (Codex) and `$COPILOT_HOME/agents/` (Copilot CLI), or
 `.claude/agents/`, `.codex/agents/` and `.github/agents/` for a project. Setup
@@ -38,37 +40,60 @@ bash /installed/auto-drew-setup/scripts/setup.sh install --global
 
 Without a scope flag, an interactive run asks local or global and defaults to the
 current project. Non-interactive runs require a scope flag. `--agent` selects the
-host (`claude-code`, `codex`, `github-copilot`), and `--dry-run` shows the discovered commands
-without installing. Run `--help` for source overrides and other options.
+host (`claude-code`, `codex`, `github-copilot`), and `--dry-run` shows the pinned commands
+without installing. Run `--help` for the other options.
+
+## The upstream lock
+
+[`upstreams.lock.json`](../skills/engineering/auto-drew-setup/upstreams.lock.json)
+records, for [Matt Pocock's skills](https://github.com/mattpocock/skills),
+[Poteto's pstack mirror](https://github.com/backnotprop/pstack) and
+[Cathryn Lavery's Diagram Design](https://github.com/cathrynlavery/diagram-design),
+the reviewed commit and the skills installed from it. Each skill carries the
+CLI's folder hash (the Git tree of its folder, as the global CLI lock records it)
+and the CLI's content hash of its files (as a project `skills-lock.json` records
+it). `install` runs `npx skills@<version> add <owner/repo>@<commit>` for each
+source, then fails if the CLI recorded another commit or hash or the files on disk
+differ from the lock. The CLI version is `CLI_VERSION` in `setup.py`, its only
+place; review the CLI changelog before bumping it.
+
+The CLI's own `install --frozen-lockfile` restores only a project
+`skills-lock.json`, so it cannot pin a global install; setup verifies against its
+own lock in both scopes instead. A skill installed at a pinned commit records that
+commit as its ref, so `npx skills update` keeps it there.
+
+Selection starts from the `../<name>/SKILL.md` routes in `auto-drew` and
+`auto-drew-eval`. A selected skill declares a need with a `../<name>/SKILL.md`
+link, a skill name in backticks, `**name** skill` or `**name** principle skill`,
+or `Skill tool with "name"`; plain prose that happens to match a skill name does
+not count. Competing top-level modes (`poteto-mode`, `figure-it-out`, the
+upstream setup skills) are never installed. `show-me-your-work`, which sends
+session transcripts to another vendor, is no longer installed: nothing routed
+needs it. A skill keeps the source it is locked to when two sources ship the
+same name (`tdd`).
 
 ## Updating
 
-Invoke `$auto-drew-setup` and request an update, or run the same script with
-`update` and your chosen scope:
+An update is a review:
 
 ```sh
-bash /installed/auto-drew-setup/scripts/setup.sh update --project /path/to/project
-bash /installed/auto-drew-setup/scripts/setup.sh update --global
+bash /installed/auto-drew-setup/scripts/setup.sh update [--patch]
 ```
 
-Each run inspects current upstream sources, discovers every `principle-*` leaf and
-follows skill references for support. Both installation and updates reapply the
-selected `skills add` commands, refreshing existing contents and adding new
-principles or dependencies. Unrelated skills and agents are outside the selection.
-Updates replace the selected skill contents, so preserve any local edits first.
+It clones each upstream at HEAD, reselects, and prints per source the locked and
+new commits, each changed skill with `git diff --stat` (`--patch` adds the full
+diff), each added skill with the skill that needs it, and each dropped one. It
+installs nothing and leaves the lock alone. After review, `update --accept`
+writes the new commits and hashes, and `install` with your scope applies them.
+Run the accept in a checkout and open a PR to change the lock everyone installs;
+accepting in an installed copy changes only that copy until the entry skills are
+next updated. To add a source, add `"owner/repo": {"commit": null, "skills": {}}`
+to the lock and run `update`.
 
-`skills@latest` selects the latest CLI release for that invocation. It does not
-enable background updates of installed skills. Rerun setup to refresh this bundle
-and discover new dependencies, or use `npx skills@latest update diagram-design`
-with `--global` or `--project` to refresh just that installed skill.
-
-The script uses [Matt Pocock's skills](https://github.com/mattpocock/skills),
-[Poteto's pstack mirror](https://github.com/backnotprop/pstack), and
-[Cathryn Lavery's Diagram Design](https://github.com/cathrynlavery/diagram-design).
-It installs upstream files unchanged through the skills CLI, which owns installation paths and update
-metadata. No additional dependency lock or installation database is maintained.
-Competing top-level modes are excluded. Auto Drew reads a routed skill by path
-when one of its triggers fires.
+`install` reports skills from the locked sources that the lock no longer selects
+and leaves them installed; `install --prune` removes them. Update the entry
+skills themselves with `npx skills update auto-drew auto-drew-setup auto-drew-eval`
+in the matching scope, then rerun `install`.
 
 ## Hosts and agents
 
@@ -98,7 +123,7 @@ sets the order of evidence.
 
 Auto Drew invokes the installed `diagram-design` skill from
 `cathrynlavery/diagram-design` to generate diagrams. Setup installs that dependency
-through the skills CLI. Customization adds an editable
+at its locked commit through the skills CLI. Customization adds an editable
 [Andrew Clean profile](../skills/engineering/auto-drew/assets/diagram-style/profile.md)
 with light and dark palettes as input to the upstream workflow, plus an
 [andrewmccall.com profile](../skills/engineering/auto-drew/assets/diagram-style/andrewmccall-site.md)
@@ -173,7 +198,7 @@ python3 skills/engineering/auto-drew-eval/scripts/evaluate.py score \
 ```
 
 Commit canonical changes and their generated marketplace copies together. CI
-checks package equality and the scorer's contract; it does not install moving
+checks package equality and the scorer's contract; it does not fetch
 upstream sources or measure real-agent performance. Synthetic fixture success is
 scorer validation. Recorded task outcomes and session evidence are needed to claim actual
 routing improvement.

@@ -1,0 +1,149 @@
+{
+  "sources": {
+    "mattpocock/skills": {
+      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
+      "skills": {
+        "code-review": {
+          "path": "skills/engineering/code-review",
+          "skillFolderHash": "6d6cf9478ad19b95ad74071570d8298edc748fcc",
+          "computedHash": "0754aabfc90c431bd4c6136283c4f950deaec881673747d2e4ea01c5d6081e39"
+        },
+        "codebase-design": {
+          "path": "skills/engineering/codebase-design",
+          "skillFolderHash": "4cbe1c131e1ea54109cb1e4e5f3c505810db6606",
+          "computedHash": "d40f025dc1b0f2020663260f38f2bcb8d6ed3523afb11e5fda624b01238677e8"
+        },
+        "domain-modeling": {
+          "path": "skills/engineering/domain-modeling",
+          "skillFolderHash": "6e2e1a485c9806f700102f7da1a5b0fa8a851dda",
+          "computedHash": "0309daaa3e5520b6a1d9c8496bb20284c478748148910730294311ee5690e364"
+        },
+        "grilling": {
+          "path": "skills/productivity/grilling",
+          "skillFolderHash": "cc8ff87b358cf0330007c7538574bc274154869a",
+          "computedHash": "2ec305e94fd9cc7fb73af2d068c70ab9afe7f9a90d5a0dfb982b00a8f8f350a3"
+        },
+        "retro": {
+          "path": "skills/engineering/retro",
+          "skillFolderHash": "b7bdff12ff1cf78179978ea0d316cff643b0cbc7",
+          "computedHash": "b8a9784599cae6ee8fcb214ae02ed857a1b36503ea1bc82bbe9fd8c149a87aaf"
+        },
+        "tdd": {
+          "path": "skills/engineering/tdd",
+          "skillFolderHash": "667dbdd00c09d0e2189e082986e6a4d61a67c2a6",
+          "computedHash": "e3e0f78ff1c2d52ffefa0378baa1e80e129d359288cf9a56f4e59afcd2aac86c"
+        },
+        "writing-for-agents": {
+          "path": "skills/productivity/writing-for-agents",
+          "skillFolderHash": "ad2925850efb8973a72d2e666f7a975f9a2d4a9b",
+          "computedHash": "e79a2476b2417b228922453478d9505a6b9af19f3a412e560728ce62ed3555ca"
+        }
+      }
+    },
+    "backnotprop/pstack": {
+      "commit": "bbbb41f4b3545c444bbe0ffb6d67b2129af06c76",
+      "skills": {
+        "architect": {
+          "path": "skills/architect",
+          "skillFolderHash": "700394675a0c50da60596e2d7e02c58a1957136b",
+          "computedHash": "54a9011efab913c311ebc54b1ba8f8832c0c36fe4d3d8cd17cf4876ffe7c9b63"
+        },
+        "arena": {
+          "path": "skills/arena",
+          "skillFolderHash": "b648345ae455ef39fda228d59836d34c2ec59927",
+          "computedHash": "4c7741116d3cdba8ccc382034743351d2ac98ee28fc7bae54493f704fabedf72"
+        },
+        "benchmark-checklist": {
+          "path": "skills/benchmark-checklist",
+          "skillFolderHash": "e0ee8ddd36334b1301d5d0e299dd353210616f4e",
+          "computedHash": "d4d0364d8919c3b6e6375c0d16e0a7d1dbeb1ef5a00ea828b21b7072180d4a98"
+        },
+        "blast-radius": {
+          "path": "skills/blast-radius",
+          "skillFolderHash": "ed977cfdea6515c6fa16e9dd4247f6d4d53943a9",
+          "computedHash": "0757c44120a174426d00dc1d5f30dcc0c69b13e39fa406038b427aad090a915e"
+        },
+        "correct": {
+          "path": "skills/correct",
+          "skillFolderHash": "4f2fd1667d100f48da1d9a6a4bd37c56a71853cc",
+          "computedHash": "0b186b59c59cee41abc67839a426d5b2ca2504746c9ec704d2ce1dd2414818e1"
+        },
+        "create-formal-verification-skill": {
+          "path": "skills/create-formal-verification-skill",
+          "skillFolderHash": "4e7454c598aac315f806ac37c078fc1e9d9ad4d9",
+          "computedHash": "856ea049e6e5db3a5fbcf797d9d81c852c7f9de0903de0ec802ed70565e923a9"
+        },
+        "how": {
+          "path": "skills/how",
+          "skillFolderHash": "c0233e8d7feff6a9617ca56c47b9f310324e9391",
+          "computedHash": "0ac9c6e5c4a04211256cb30dfda2a1ef2516a01c617d026a6ec397ce3a32206b"
+        },
+        "in-your-own-words": {
+          "path": "skills/in-your-own-words",
+          "skillFolderHash": "3945a8a650f29c4d0d77e03732ce7a21c6726f1b",
+          "computedHash": "017efd169f3531506fe94b9d867ebfe7ffbca3674f1e380cb45e09155064b7da"
+        },
+        "interrogate": {
+          "path": "skills/interrogate",
+          "skillFolderHash": "9e5a88f12a1c5b0b1636f05b547e008a4bab52f0",
+          "computedHash": "c8542aad6072ba52ddbdec80ce7d5cf343c159a85e2a9cbad98180e0ec09463a"
+        },
+        "maintain-formal-verification-skill": {
+          "path": "skills/maintain-formal-verification-skill",
+          "skillFolderHash": "0d662c23552fc4f674fc320a6fdd1c5780b6ca06",
+          "computedHash": "b981ab979162b8c859b9d37896c8b3a43964830c838ddb526eca020a436c845f"
+        },
+        "principle-explain-the-number": {
+          "path": "skills/principle-explain-the-number",
+          "skillFolderHash": "1bfca997f148efbfaebb39bcc9dd7812c0a98aa8",
+          "computedHash": "2dbbf3295e8882b8f52c33a762dd595e12839f63e95bf2135ba54c33de7d0626"
+        },
+        "principle-prove-it-works": {
+          "path": "skills/principle-prove-it-works",
+          "skillFolderHash": "29778cecbbc8de028ee101bacd5e436dd919613d",
+          "computedHash": "6b8cb78358692d4a89ed278de466e590fb22511c4df1fb4b88b1c59a3d3be54f"
+        },
+        "principle-redesign-from-first-principles": {
+          "path": "skills/principle-redesign-from-first-principles",
+          "skillFolderHash": "ee1b1bb11c85f262d9eb7ff5bda63fbc98991828",
+          "computedHash": "3f6927dca31ead47a61063ad096d984095db9501b97c86aa5d0c84dff0cc6ed4"
+        },
+        "principle-separate-before-serializing-shared-state": {
+          "path": "skills/principle-separate-before-serializing-shared-state",
+          "skillFolderHash": "11e74b2199f19caff832d044f3c0ac875071b0ea",
+          "computedHash": "d21d58ca23ca837ef94f93c6d0d7d6647495c680afad0fc05a03d950b1845885"
+        },
+        "reflect": {
+          "path": "skills/reflect",
+          "skillFolderHash": "e8fe87830549379a4ea06d0cea8634d3c10b1168",
+          "computedHash": "300078c383d29d2217cb298c09c51d45bebafb6c0dff6f874eaebc43891e2d1c"
+        },
+        "statechart": {
+          "path": "skills/statechart",
+          "skillFolderHash": "e5eb6baff30a90dd48da786ad3005a7f74fe9b86",
+          "computedHash": "4bcea6bcb38ec836b07eed1bac7b60da8641325d9f97840883f0bf7697b49233"
+        },
+        "unslop": {
+          "path": "skills/unslop",
+          "skillFolderHash": "e1711c7243f1754cf500b697dd55b5151bc9fd06",
+          "computedHash": "16b4c6af803d25028b40af775bc42a1c9ce85c741c7d117054c781f8e40d6f47"
+        },
+        "why": {
+          "path": "skills/why",
+          "skillFolderHash": "6d3bb5eaeb80eb7fcc788f38da777094d63d53b6",
+          "computedHash": "74808a284f2e6116721fb43aeb99ab61179291c517f07fb3282107c5be0591c5"
+        }
+      }
+    },
+    "cathrynlavery/diagram-design": {
+      "commit": "bba73a8115d619bf7b48256b1bf81d5351f26463",
+      "skills": {
+        "diagram-design": {
+          "path": "skills/diagram-design",
+          "skillFolderHash": "36ee45b878d33e2bc3b780ebfc1607aedef8ae6b",
+          "computedHash": "4dc966c13ec0e84cbfc4b931d9f110d1230a26aadb53e7448710e9f1fc670b0c"
+        }
+      }
+    }
+  }
+}
