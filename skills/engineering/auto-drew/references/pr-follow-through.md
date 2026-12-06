@@ -54,9 +54,16 @@ still running as pending, never as passed or complete.
 
 ## Continue watching
 
-During an active turn, use the host's wait or provider watch tools with bounded
-waits that permit progress updates. Keep watching through pending checks and
-repeat the loop when feedback or failures arrive.
+During an active turn, use the host's wait or provider watch tools. Keep watching
+through pending checks and repeat the loop when feedback or failures arrive.
+
+- **User-facing agent:** use bounded waits that permit progress updates.
+- **Delegated agent:** a parent agent is woken each time a delegated agent ends
+  its turn, including a turn that ends to wait on background work (observed in
+  Claude Code). Wait in one command per phase that returns only with the phase's
+  result: chain checks registering, the watch and any follow-on run, with a
+  deadline. Run it in the background only when it outlasts the host's foreground
+  limit, and keep it the only watcher. Report once, at the endpoint or a blocker.
 
 When asked to keep watching beyond the turn, use the host's supported scheduling
 tool to create or update a follow-up in the same chat when available. Reuse an

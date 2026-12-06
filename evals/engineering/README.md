@@ -22,7 +22,7 @@ python3 skills/engineering/auto-drew-eval/scripts/evaluate.py score \
   --report /tmp/contract.md --json /tmp/contract.json --strict
 ```
 
-The 66-prompt contract is synthetic scorer validation, not measured agent
+The 71-prompt contract is synthetic scorer validation, not measured agent
 performance. CI also validates that generated marketplace skills equal the
 canonical collection. Real-session scores require judged evidence and coverage.
 
@@ -41,6 +41,13 @@ decision coverage, and a routine change requiring no ADR. Their source is
 `~/.agent/auto-drew/sproozi-915d7831/mcp-joint-delivery/regression-suite.json`.
 The saved review motivates the instruction changes; these prospective cases do
 not establish improved candidate behaviour.
+
+Four prospective cases from the survival corpus review (2026-12) cover lessons
+R1–R3: a spec target moved to fit the result, a fix that has not reached where
+the player saw the defect, a guard whose failure path never ran, and a flake fix
+without a bounding run count. Their criteria carry `kind` and `severity`. They
+have no recorded agent outcomes. `test_rework.py` checks the rework rescore on a
+temporary Git repository.
 
 Diagram Design has prospective cases for a designed architecture artifact, a
 single relationship better explained in prose, and an existing Mermaid diagram

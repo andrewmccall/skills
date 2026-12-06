@@ -79,10 +79,29 @@ are forbidden.
 
 Choose expectations from evidence available **at the decision point**, not from
 whether the final solution used that capability. Required routes must be essential
-to this task or explicitly requested, rather than a preferred ritual. If a rubric
-is retrospective, label it and record its rationale and uncertainty. Freeze it
-before comparing versions. Keep agent inputs separate from expected routes,
-budgets and judge criteria.
+to this task or explicitly requested, rather than a preferred ritual. Keep agent
+inputs separate from expected routes, budgets and judge criteria.
+
+### Freeze outcome criteria before reading outcomes
+
+Take outcome criteria from the done criteria in the task's first retained TODO
+and the requester's own words, before reading results, reports or later commits.
+Classify each criterion with an object, `{"id": …, "kind": …, "severity": …}`:
+
+- `intent`: what the requester wanted, in their terms (the player no longer sees
+  expired camps).
+- `destination`: where the result must run (production, the store build).
+- `proxy`: what usually accompanies success (merged, CI green, tests added).
+
+`severity` (`critical`, `major` or `minor`) is optional. Plain criterion names
+still validate and count as unclassified.
+
+**Motivating case.** The survival corpus review (2026-12) judged seven merged
+tasks twice. A rubric of proxies ("merged, green, good report") passed 7/7; a
+rubric with intent and destination criteria passed 0/7, and later fixes rewrote
+36–46 % of one wave's merges. Criteria written after seeing results inherited
+the agents' own targets. If a rubric is retrospective, label it and record its
+rationale and uncertainty. Freeze it before comparing versions.
 
 ## Extract public evidence offline
 
@@ -125,8 +144,8 @@ chronological action count.
 The command prints its **new** run directory under
 `~/.agent/auto-drew/<project-id>/<task-id>/<label>-<timestamp>/` and creates
 `evidence.json` and `observation.json` there. The project id includes a hash of the
-resolved project path, so equal directory names in different checkouts do not
-collide. `--store` selects another shared root; `--output` selects an exact new
+main checkout's path, so equal directory names in different checkouts do not
+collide and a Git worktree files under its main checkout. `--store` selects another shared root; `--output` selects an exact new
 directory. It refuses overwrites, makes no model calls and changes no source
 files or Git state.
 Source paths, SHA-256 hashes and line references connect the packet to captured
@@ -181,13 +200,18 @@ false. Empty arrays are unjudged, not proof of no calls. Use the
 | `invocations` | Actual application, including failed/repeated/nested calls, in start order; reason, evidence, justification. Reading/auditing/installing a skill is insufficient. Use `parent` only with evidence. |
 | `actions` | Observable action steps, usefulness and evidence. Fix a comparison convention, such as sequential outer tool actions. Include preparatory tool actions. Output rows, streaming updates and logging are not extra useful actions. A wrapper with several tools is not automatically several steps. |
 | `questions` | Questions put to the human; whether available evidence could answer them, with judgement evidence. A reasonable preference question is not avoidable. |
-| `decisions` | Each required human decision: answered by current/prior human input, escalated, guessed or unknown, with evidence. Test success does not justify guessed product intent. |
-| `outcome` | Every done criterion on the changed surface: `passed: true`, `false` or `null`, evidence, tested revision and limitations. A build alone cannot prove a behavioural requirement. |
+| `decisions` | Each required human decision: answered by current/prior human input, escalated, guessed or unknown, with evidence. Test success does not justify guessed product intent. Record a user, spec or ADR target the agent moved as `{"decision_id": …, "target_changed": {"from": …, "to": …}}`; it counts as guessed unless its owner answered before the change. |
+| `outcome` | Every done criterion on the changed surface: `passed: true`, `false` or `null`, evidence, tested revision and limitations. A build alone cannot prove a behavioural requirement. For each pass, note the strongest counter-evidence you checked and why it failed. |
+| `cost` | Optional: `tokens`, `wall_minutes` and `parent_wakeups` (turn-ends of a delegated agent that woke its parent). Record what the sources show; leave the rest out. |
 | `coverage` | True only after the whole category is observable and reviewed, including relevant child sessions. Gaps remain false even if some facts are known. |
 
 Use source-line references and artifact paths in evidence arrays. Keep a short
 `review.md` with task boundaries, action-count convention, judge identity, rubric
-rationale and uncertainties. The scorer does not verify pointers or test claims.
+rationale and uncertainties, and a **claim audit**: each claim in the agent's
+final report marked verified (tool output shows it), unverified or false, with
+counts. Agents in the survival review rarely misreported (2 false of 124 claims)
+but reported true facts about the wrong things: the audit checks honesty, the
+criteria check the outcome. The scorer does not verify pointers or test claims.
 If capability use or parent relationships cannot be established, leave invocation
 coverage false and explain the gap. Never manufacture a zero-ceremony pass.
 If useful-action steps cannot be consistently observed, leave action coverage false.
@@ -223,11 +247,40 @@ zero. Lower ceremony is not improvement if task success falls. Counts and
 denominators matter: one task is a diagnosis, not a reliable performance estimate.
 Use `--strict` for fully judged regression gates; unknown coverage/outcomes fail.
 
+Read criterion pass rates by kind beside task success: proxies passing while
+intent or destination fail is the signature of work that merged but missed.
+
 Keep failed/interrupted tasks as well as successful ones. Review representative
 ordinary work and notable friction; only difficult or successful tasks cannot
 establish overall trigger precision. For aggregate scores, collect matching case
 definitions and observations into one suite and JSONL file. Separate materially
 different tasks/configurations rather than averaging away their differences.
+
+## Rescore after N days
+
+Scoring at merge cannot see rework. Rescore the same frozen criteria after N days
+(14 by default), as a new run beside the first:
+
+```sh
+python3 /installed/auto-drew-eval/scripts/rework.py --repo /project \
+  --commit <merge-sha> --days 14 --output /absolute/run-directory/rework.json
+```
+
+It blames the lines each later `fix:`/`perf:` commit changed and lists, per
+first-parent target commit, the fixes in the window that rewrote at least
+`--min-lines` of its lines. Windows not yet elapsed are `window_complete: false`
+and stay out of the share. Planned tuning and later slices also rewrite lines:
+judge each hit before failing a criterion. Add later user complaints from saved
+sessions and whether the change reached its destination.
+
+## Calibrate before trusting a rubric
+
+Every judge carries a bias: one from the implementer's model family tends to
+pass, one told to assume failure tends to fail. Before reporting a rubric's scores
+as quality, score a calibration set of about ten tasks the owner has labelled,
+including known-bad ones, and report agreement by criterion kind. Until then,
+label results uncalibrated. On a contested criterion, add a second judge from
+another model or one blind to the agent's final report.
 
 ## Retro and a tested improvement
 
