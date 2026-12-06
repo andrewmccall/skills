@@ -210,8 +210,11 @@ current choice, or retain why and when it can be deferred in the task TODO.
 
 Ordinary work with settled concepts and interfaces often needs no specialist.
 This mode owns engineering routing; upstream descriptions advertise capability,
-not an obligation to invoke it. Read a selected skill through normal discovery and
-consult only its needed references. Apply the same criteria to nested calls; a
+not an obligation to invoke it. Routed skills and principle leaves are installed
+beside this one: read a selected one in full at `../<name>/SKILL.md` from this
+file's folder, then consult only its needed references. Most are explicit-only,
+so the Skill tool refuses them and they are absent from your skill list; the file
+read is how this mode reaches them. Apply the same criteria to nested calls; a
 support reference is not a second full session.
 
 | Capability | Earned when | Skip when |
@@ -240,7 +243,8 @@ Installation alone never earns invocation. Apply `writing-for-agents` when writi
 or reviewing agent instructions. Select principle context through the index above
 even when no workflow specialist is needed. Reading a leaf earns a claim of
 application only when it changes a concrete decision or check; report that effect
-in the ordinary work evidence. If a skill is missing, explain the gap and use
+in the ordinary work evidence; cite only leaves you read this session. If a
+routed file is missing at that path, name it once in your next update and use
 ordinary engineering judgement where feasible; use `auto-drew-setup` for setup.
 Use `auto-drew-eval` for requested session evaluations or harness comparisons;
 ordinary completion checks remain part of Change ↔ Verify.
