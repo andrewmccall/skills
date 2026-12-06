@@ -23,7 +23,7 @@ routed file when its moment arrives, not before; a trivial task reaches none.
 Cite in your report only files you read this session, and only where one
 changed a decision or a check.
 
-- A change other code, players or services depend on (shared module, config,
+- A change other code, users or services depend on (shared module, config,
   schema, endpoint), before merge → `../blast-radius/SKILL.md`.
 - A number you measured (speed-up, regression, eval score), before you report
   or act on it → `../benchmark-checklist/SKILL.md` and
@@ -87,7 +87,7 @@ when evidence changes the problem.
   - A target set by the user, a spec or an ADR is human-owned. Keep it fixed;
     report a miss as a finding and ask its owner before changing it.
   - A defect seen in the running product: Done names where it was seen (prod, a
-    store build, a device) and the report says whether the fix runs there yet.
+    released app, a device) and the report says whether the fix runs there yet.
   - Ask only about requirements, preferences or trade-offs that belong to the
     human and remain open. Carry forward earlier answers and authority.
 - **Choose work.** Take the smallest useful, verifiable slice. First name any

@@ -42,9 +42,9 @@ decision coverage, and a routine change requiring no ADR. Their source is
 The saved review motivates the instruction changes; these prospective cases do
 not establish improved candidate behaviour.
 
-Four prospective cases from the survival corpus review (2026-12) cover lessons
+Four prospective cases from a corpus review of one project (2026-12) cover lessons
 R1–R3: a spec target moved to fit the result, a fix that has not reached where
-the player saw the defect, a guard whose failure path never ran, and a flake fix
+the user saw the defect, a guard whose failure path never ran, and a flake fix
 without a bounding run count. Their criteria carry `kind` and `severity`. They
 have no recorded agent outcomes. `test_rework.py` checks the rework rescore on a
 temporary Git repository.

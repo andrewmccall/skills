@@ -21,6 +21,11 @@ def validate():
     metadata=subprocess.run([sys.executable,str(ROOT/'scripts/host-metadata.py'),'--check',str(source)],capture_output=True,text=True)
     if metadata.returncode:
         raise ValueError('Host metadata is stale; run scripts/package-engineering-plugin.sh\n'+metadata.stdout)
+    for path in source.rglob('*'):
+        if path.is_file() and '__pycache__' not in path.parts and path.suffix in {'.md','.json','.jsonl','.yaml','.py','.sh','.txt'}:
+            found=re.search(r'\b(survival|ashes|footsteps)\b',path.read_text(),re.I)
+            if found:
+                raise ValueError(f'{path.relative_to(ROOT)} names a private project ({found.group(0)}); use a neutral example')
     words={source/'auto-drew/SKILL.md':1500,source/'auto-drew/references/worker.md':200}
     for path,limit in words.items():
         if len(path.read_text().split())>limit:

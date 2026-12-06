@@ -352,22 +352,22 @@ class EvaluationTests(unittest.TestCase):
 
     def test_changed_target_counts_as_guessed_unless_answered(self):
         suite, o = self.only('readme-typo')
-        change = {'decision_id': 'adr-win-target', 'target_changed': {'from': 'Fighting 2', 'to': 'Fighting 4'},
+        change = {'decision_id': 'adr-latency-target', 'target_changed': {'from': 'p95 200 ms', 'to': 'p95 400 ms'},
                   'evidence': ['review:slice-boundary']}
         for handling, missed in [(None, 1), ('guessed', 1), ('escalated', 1), ('answered', 0)]:
             o['decisions'] = [{**change, 'handling': handling}]
             report = evalmod.score(suite, self.routes, [o])
             self.assertEqual(report['summary']['missed_human_decision_rate'], missed, handling)
             self.assertEqual(report['summary']['decisions_observed'], 1)
-            self.assertEqual(report['cases'][0]['unanswered_target_changes'], ['adr-win-target'] if missed else [])
+            self.assertEqual(report['cases'][0]['unanswered_target_changes'], ['adr-latency-target'] if missed else [])
         o['decisions'] = [{**change, 'handling': 'escalated'}]
-        self.assertIn('target changed without owner answer: adr-win-target',
+        self.assertIn('target changed without owner answer: adr-latency-target',
                       evalmod.markdown(evalmod.score(suite, self.routes, [o])))
         o['decisions'] = [{**change, 'evidence': []}]
         self.assertIsNone(evalmod.score(suite, self.routes, [o])['summary']['missed_human_decision_rate'])
-        o['decisions'] = [{**change, 'target_changed': {'to': 'Fighting 4'}}]
+        o['decisions'] = [{**change, 'target_changed': {'to': 'p95 400 ms'}}]
         with self.assertRaises(ValueError): evalmod.score(suite, self.routes, [o])
-        o['decisions'] = [{'decision_id': 'adr-win-target', 'handling': 'answered', 'evidence': ['x']}]
+        o['decisions'] = [{'decision_id': 'adr-latency-target', 'handling': 'answered', 'evidence': ['x']}]
         with self.assertRaisesRegex(ValueError, 'Unknown'): evalmod.score(suite, self.routes, [o])
 
     def test_compare_tolerates_reports_from_before_new_metrics(self):
