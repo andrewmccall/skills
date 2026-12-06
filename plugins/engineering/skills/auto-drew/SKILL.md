@@ -1,6 +1,6 @@
 ---
 name: auto-drew
-description: Engineering mode for implementation, debugging, refactoring, investigation and design, whether you do the work or delegate it; load it before starting an agent for such work. Smallest sufficient change, a written Done block, evidence at the tested head. Skip writing, conversation and admin tasks.
+description: Engineering mode for implementing, debugging, refactoring, reviewing, investigating or designing code, and for its PRs and diagrams, whether you do the work or delegate it; load it before starting an agent for such work. Smallest sufficient change, a written Done block, evidence at the tested head. Skip writing, conversation and admin tasks.
 ---
 
 # Auto Drew
@@ -30,13 +30,14 @@ changed a decision or a check.
   `../principle-explain-the-number/SKILL.md`.
 - The same mistake seen a second time, by you or in the task's history →
   `../correct/SKILL.md`.
-- Claiming a failure path is handled or a flake is fixed →
-  `../principle-prove-it-works/SKILL.md`. Exercise the path for real (a focused
+- Changing a failure path (retry, error handling, rollback, timeout) or a
+  flaky test, before calling it fixed → `../principle-prove-it-works/SKILL.md`. Exercise the path for real (a focused
   failure or controlled rerun) or report it unverified. A flake fix states its
   clean-run count: about 3/p runs bounds failure rate p at 95 % (60 for 1 in 20).
 - A system-shape decision (a new service, store, process boundary or protocol)
   → `../architect/SKILL.md`.
-- Terms, states or invariants are unsettled and block the next choice →
+- States and transitions scattered across code, impossible states seen, or
+  terms that mean different things, before changing that code →
   `../domain-modeling/SKILL.md`.
 - A rule or edge case the real entry point cannot reach cheaply, or the user
   asks for test-first → `../tdd/SKILL.md`.
@@ -44,8 +45,8 @@ changed a decision or a check.
   answer → `../grilling/SKILL.md`.
 - How existing code works blocks the next decision → `../how/SKILL.md`; why it
   is shaped that way matters → `../why/SKILL.md`.
-- A high-consequence result you are about to call done →
-  `../interrogate/SKILL.md`.
+- A final check or review of a high-consequence result (it reaches every
+  user, money or data), before calling it done → `../interrogate/SKILL.md`.
 - A promise that depends on event ordering, concurrency or retries →
   `../create-formal-verification-skill/SKILL.md` with
   [formal verification](references/formal-verification.md).
