@@ -54,7 +54,9 @@ bash /installed/auto-drew-setup/scripts/setup.sh update [--patch]
 It fetches each upstream's current HEAD, reselects the routed skills and their
 needs, and prints what changed since the locked commit: changed skills with a diff
 summary (`--patch` for the full diff), added skills with the reason, and dropped
-ones. It changes nothing. Show the user the result. Only when they accept it, run
+ones. It changes nothing, and it stops when an upstream ships a `principle-*`
+skill that `auto-drew`'s `## Principles` index does not route; that needs an
+index line in a checkout, not an accept. Show the user the result. Only when they accept it, run
 `update --accept` to write the new commits and hashes into the lock, then
 `install` with their scope. Accepting from an installed copy changes only that
 copy; to change the reviewed lock for everyone, accept in a checkout of

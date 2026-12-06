@@ -93,10 +93,90 @@
           "skillFolderHash": "0d662c23552fc4f674fc320a6fdd1c5780b6ca06",
           "computedHash": "b981ab979162b8c859b9d37896c8b3a43964830c838ddb526eca020a436c845f"
         },
+        "principle-attack-the-premise": {
+          "path": "skills/principle-attack-the-premise",
+          "skillFolderHash": "b5042111923c99c03c87b637ce3609a0a286533d",
+          "computedHash": "8247607eddf184e93da04d666131c069ab64ae58c5b439d66533d2e0cd23b716"
+        },
+        "principle-boundary-discipline": {
+          "path": "skills/principle-boundary-discipline",
+          "skillFolderHash": "16b7256de8b61fcf14be0714a839ada0643cb2cd",
+          "computedHash": "883ae4cd417f71a921fad3c97d43ee300c8fdc21e7b2ac93fca5d6ebf8dd88cb"
+        },
+        "principle-build-the-lever": {
+          "path": "skills/principle-build-the-lever",
+          "skillFolderHash": "c62d36fdbe15ac0dbcf080cc7815c563ec086374",
+          "computedHash": "99da553452c76126b2041e4cce3c2210a3c913d44303dbfc23a4debaf9450dab"
+        },
+        "principle-encode-lessons-in-structure": {
+          "path": "skills/principle-encode-lessons-in-structure",
+          "skillFolderHash": "c97857d798ca494da70f42754be5ae9e31e57b55",
+          "computedHash": "1f4ea0f830c5730c0516017dafdebe76d3f8dcff5534d3c80ee3bf9dbf7b73e6"
+        },
+        "principle-exhaust-the-design-space": {
+          "path": "skills/principle-exhaust-the-design-space",
+          "skillFolderHash": "73f88b9b4afb429dabdedff632d31de052ec44dd",
+          "computedHash": "e9d7f5020b9ef9325f52b866d8d944741732ffe9c08f5b606ea6d0ad9e256755"
+        },
+        "principle-experience-first": {
+          "path": "skills/principle-experience-first",
+          "skillFolderHash": "b57a7f38b2903269dee763845941a91cf9ad1c8c",
+          "computedHash": "977d921716ca2e556386e6bfc3da284588ba9f294578b931a51c1eb932e49b6e"
+        },
         "principle-explain-the-number": {
           "path": "skills/principle-explain-the-number",
           "skillFolderHash": "1bfca997f148efbfaebb39bcc9dd7812c0a98aa8",
           "computedHash": "2dbbf3295e8882b8f52c33a762dd595e12839f63e95bf2135ba54c33de7d0626"
+        },
+        "principle-fix-root-causes": {
+          "path": "skills/principle-fix-root-causes",
+          "skillFolderHash": "3a13d0aab06b5cc7ca2d7441cec86eebfa1e9e03",
+          "computedHash": "b73f073ddf94b8a98da7dd968f9b5125511da1df989d83a8a4c8d1df5de4c7c8"
+        },
+        "principle-foundational-thinking": {
+          "path": "skills/principle-foundational-thinking",
+          "skillFolderHash": "cb8442b924dbd2b52f5d50cbb653f446381a1e1f",
+          "computedHash": "2e616d5629d78c5d2b6bcd1a34f0ce0db889f412bd8dc60fe169624e4c857d0f"
+        },
+        "principle-guard-the-context-window": {
+          "path": "skills/principle-guard-the-context-window",
+          "skillFolderHash": "69fe38f2970127d4662889bc3604ba47e2706b3f",
+          "computedHash": "cdbffed62d6e1d53104873fca051b27239baa9b03dbc5334cc3e72ea83760f83"
+        },
+        "principle-laziness-protocol": {
+          "path": "skills/principle-laziness-protocol",
+          "skillFolderHash": "789b74122b2dec4699842286ef420f0fd48de45e",
+          "computedHash": "6decee2b4379c11a39642b0217ebbb530b991cac0dddadf64bdb6d6f0d0aeb1e"
+        },
+        "principle-make-operations-idempotent": {
+          "path": "skills/principle-make-operations-idempotent",
+          "skillFolderHash": "d8d2f98731d266a605977d7184e68ac14acd265c",
+          "computedHash": "7fc3f1a379e45bb75cbc39c3a7376c79b01623ab66c5cddfc69dc3aa0f0b9449"
+        },
+        "principle-migrate-callers-then-delete-legacy-apis": {
+          "path": "skills/principle-migrate-callers-then-delete-legacy-apis",
+          "skillFolderHash": "f96b6e5fea87c302c9123becefa010dfdac96193",
+          "computedHash": "426dc3bd9aa16f230435917c9c18f2f807f42690eb399ddbc8fcdac379d94e46"
+        },
+        "principle-minimize-reader-load": {
+          "path": "skills/principle-minimize-reader-load",
+          "skillFolderHash": "76e386c9ad6eeacd45f57018caac1e3651c041ae",
+          "computedHash": "3ce5f30b3fd0f468f3942a8ddd4adfa5a95a966fd3f00947cc88a0ffb514b905"
+        },
+        "principle-model-the-domain": {
+          "path": "skills/principle-model-the-domain",
+          "skillFolderHash": "a8339c5cbdd438030413acbd97f139db11b35810",
+          "computedHash": "da6249b9bbeeab1cd3121a3e9da93afad78df31f19c0269e937b7a1df09eda06"
+        },
+        "principle-never-block-on-the-human": {
+          "path": "skills/principle-never-block-on-the-human",
+          "skillFolderHash": "68e562e4bdd9cb3f4ad7126610c2eb0be615dab2",
+          "computedHash": "cd7629eb704fa2498cf0571e58d00a74539bfe823a438995e06d67ff05ef497c"
+        },
+        "principle-outcome-oriented-execution": {
+          "path": "skills/principle-outcome-oriented-execution",
+          "skillFolderHash": "9bd3c3540208e666e4ffe7b460192efab95b5da9",
+          "computedHash": "60f6d1a8cd883552300e0a09082b0994384f20cbcc8c9fbf2ccbc0b778e244ea"
         },
         "principle-prove-it-works": {
           "path": "skills/principle-prove-it-works",
@@ -113,6 +193,26 @@
           "skillFolderHash": "11e74b2199f19caff832d044f3c0ac875071b0ea",
           "computedHash": "d21d58ca23ca837ef94f93c6d0d7d6647495c680afad0fc05a03d950b1845885"
         },
+        "principle-sequence-verifiable-units": {
+          "path": "skills/principle-sequence-verifiable-units",
+          "skillFolderHash": "c0af1bec4d17b0da9b3c3ed23479415606dc904a",
+          "computedHash": "a45fa592a4871e33c097be8c062ce1e895ea4905b9ed889e7d3717e970a497b2"
+        },
+        "principle-subtract-before-you-add": {
+          "path": "skills/principle-subtract-before-you-add",
+          "skillFolderHash": "bb66733ed5c41f5597811df433c0095d06a69dff",
+          "computedHash": "a8a3552d69233ac81f89d6e23a5d41fc8e5aaf9f9340fd97f18cb62536b4725c"
+        },
+        "principle-test-behavior-not-implementation": {
+          "path": "skills/principle-test-behavior-not-implementation",
+          "skillFolderHash": "e836b43c35cbffcd5a4f0311a98e64a273f965f4",
+          "computedHash": "0b436fc397a24b127e26f9db296517f1fd5c2d4ee110dcead633b52f78ef2254"
+        },
+        "principle-type-system-discipline": {
+          "path": "skills/principle-type-system-discipline",
+          "skillFolderHash": "933c20ab8ae81046c95912c44b9631fc3e9c7d87",
+          "computedHash": "5fb7002fbacc549dfca0e7bc86f37d09dd6976f79ac2999b69fdb06f7fdcb9d4"
+        },
         "reflect": {
           "path": "skills/reflect",
           "skillFolderHash": "e8fe87830549379a4ea06d0cea8634d3c10b1168",
@@ -122,6 +222,11 @@
           "path": "skills/statechart",
           "skillFolderHash": "e5eb6baff30a90dd48da786ad3005a7f74fe9b86",
           "computedHash": "4bcea6bcb38ec836b07eed1bac7b60da8641325d9f97840883f0bf7697b49233"
+        },
+        "typescript-best-practices": {
+          "path": "skills/typescript-best-practices",
+          "skillFolderHash": "23f8582b80a61a67a906e6db77aab8934e98f18d",
+          "computedHash": "564c9de7156671d091801311af1bff19dabdcac091d1b159a1a82b8f2f5712d6"
         },
         "unslop": {
           "path": "skills/unslop",

@@ -89,7 +89,7 @@ class SetupTests(unittest.TestCase):
         for name in setup.ENTRY:
             self.leaf(self.authored, name)
         self.leaf(self.authored, 'auto-drew', 'Read `../how/SKILL.md`, `../tdd/SKILL.md`, '
-                  '`../principle-first/SKILL.md` and `../diagram-design/SKILL.md` when earned.')
+                  '`../principle-first/SKILL.md`, `../principle-second/SKILL.md` and `../diagram-design/SKILL.md` when earned.')
         self.leaf(self.authored, 'auto-drew-eval', 'Read `../retro/SKILL.md` for friction.')
         self.matt, self.pstack, self.diagram = (self.root / name for name in ('matt', 'pstack', 'diagram'))
         self.leaf(self.matt, 'tdd', 'Refactor in review (see the `code-review` skill).')
@@ -101,7 +101,7 @@ class SetupTests(unittest.TestCase):
         self.leaf(self.pstack, 'principle-first', 'Use [context](../support-check/SKILL.md).')
         self.leaf(self.pstack, 'support-check', 'Apply the **second** principle skill; mark each "handoff" clearly.')
         self.leaf(self.pstack, 'principle-second')
-        self.leaf(self.pstack, 'principle-unused')
+        self.leaf(self.pstack, 'unused-support')
         self.leaf(self.pstack, 'tdd', 'Wrong source for the routed tdd.')
         self.leaf(self.pstack, 'show-me-your-work', 'Sends transcripts elsewhere.')
         self.leaf(self.pstack, 'poteto-mode', 'Long work → **show-me-your-work** skill.')
@@ -181,7 +181,7 @@ class SetupTests(unittest.TestCase):
         self.assertIn('Fixture body.', (installed / 'how/SKILL.md').read_text())
         self.assertIn('see the `code-review` skill', (installed / 'tdd/SKILL.md').read_text())
         self.assertTrue((installed / 'principle-second/SKILL.md').is_file())
-        for dropped in ('show-me-your-work', 'handoff', 'setup-matt-pocock-skills', 'poteto-mode', 'principle-unused'):
+        for dropped in ('show-me-your-work', 'handoff', 'setup-matt-pocock-skills', 'poteto-mode', 'unused-support'):
             self.assertFalse((installed / dropped).exists(), dropped)
         self.assertIn(f'{self.pstack}@{locked}', [arg for call in self.calls('add') for arg in call['args']])
         self.assertEqual((unrelated / 'SKILL.md').read_text(), 'untouched')
@@ -191,14 +191,14 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(self.run_setup('install', '--project', str(self.project)).returncode, 0)
         before = self.lock.read_bytes()
         self.leaf(self.pstack, 'how', 'Updated upstream instructions.')
-        self.leaf(self.pstack, 'principle-first', 'Now also apply `principle-unused`.')
+        self.leaf(self.pstack, 'principle-first', 'Now also apply `unused-support`.')
         head = self.commit(self.pstack, 'move')
         calls = len(self.calls())
         result = self.run_setup('update', '--patch')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('~ how: 1 file changed, 1 insertion(+), 1 deletion(-)', result.stdout)
         self.assertIn('+Updated upstream instructions.', result.stdout)
-        self.assertIn('+ principle-unused (needed by principle-first)', result.stdout)
+        self.assertIn('+ unused-support (needed by principle-first)', result.stdout)
         self.assertIn('Lock unchanged and nothing installed', result.stdout)
         self.assertEqual(self.lock.read_bytes(), before)
         self.assertEqual(len(self.calls()), calls)
@@ -209,7 +209,7 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(self.locked()[str(self.pstack)]['commit'], head)
         self.assertEqual(self.run_setup('install', '--project', str(self.project)).returncode, 0)
         self.assertIn('Updated upstream instructions.', (self.project / '.agents/skills/how/SKILL.md').read_text())
-        self.assertTrue((self.project / '.agents/skills/principle-unused/SKILL.md').is_file())
+        self.assertTrue((self.project / '.agents/skills/unused-support/SKILL.md').is_file())
         self.assertIn('selected skills unchanged', self.run_setup('update').stdout)
 
     def test_mismatch_with_the_lock_fails_install(self):
@@ -246,6 +246,21 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((self.home / '.agents/skills/show-me-your-work').exists())
         self.assertTrue((self.home / '.agents/skills/how').is_dir())
+        for principle in ('principle-first', 'principle-second'):
+            self.assertTrue((self.home / '.agents/skills' / principle / 'SKILL.md').is_file(), principle)
+
+    def test_update_refuses_an_upstream_principle_the_index_does_not_route(self):
+        before = self.lock.read_bytes()
+        self.leaf(self.pstack, 'principle-new')
+        self.commit(self.pstack, 'new principle')
+        result = self.run_setup('update', '--accept')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing from auto-drew's ## Principles index: principle-new", result.stderr)
+        self.assertEqual(self.lock.read_bytes(), before)
+
+    def test_bold_name_before_principle_skill_declares_that_principle(self):
+        known = {'principle-second', 'handoff'}
+        self.assertEqual(setup.needs(self.pstack / 'skills/support-check', known), {'principle-second'})
 
     def lock_with(self, show_me_your_work):
         lock = json.loads(self.lock.read_text())

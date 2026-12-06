@@ -156,7 +156,12 @@ def review(args):
             trees[source] = clone(source, Path(temporary) / str(i))
             heads[source] = git('rev-parse', 'HEAD', cwd=trees[source]).strip()
             catalogs[source] = inventory(trees[source])
-        chosen, why = select(routes(args), catalogs, previous)
+        seeds = routes(args)
+        unindexed = sorted({n for c in catalogs.values() for n in c if n.startswith('principle-')} - seeds)
+        if unindexed:
+            raise ValueError(f'Upstream principles missing from auto-drew\'s ## Principles index: {", ".join(unindexed)}. '
+                             'Add a line for each, then rerun update.')
+        chosen, why = select(seeds, catalogs, previous)
         moved, sources = False, {}
         for source, entry in lock['sources'].items():
             tree, head, old = trees[source], heads[source], entry.get('commit')

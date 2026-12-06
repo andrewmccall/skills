@@ -63,7 +63,11 @@ own lock in both scopes instead. A skill installed at a pinned commit records th
 commit as its ref, so `npx skills update` keeps it there.
 
 Selection starts from the `../<name>/SKILL.md` routes in `auto-drew` and
-`auto-drew-eval`. A selected skill declares a need with a `../<name>/SKILL.md`
+`auto-drew-eval`. Auto Drew's `## Principles` index routes every pstack
+`principle-*` leaf, one line each, grouped as pstack groups them, so every
+principle is locked and installed and `install --prune` never removes one.
+`update` refuses an upstream that ships a principle the index does not route,
+and validation fails when the index and the locked principles differ. A selected skill declares a need with a `../<name>/SKILL.md`
 link, a skill name in backticks, `**name** skill` or `**name** principle skill`,
 or `Skill tool with "name"`; plain prose that happens to match a skill name does
 not count. Competing top-level modes (`poteto-mode`, `figure-it-out`, the
