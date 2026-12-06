@@ -1,6 +1,6 @@
 ---
 name: auto-drew
-description: Engineering mode for implementing, debugging, refactoring, reviewing, investigating or designing code, and for its PRs and diagrams, whether you do the work or delegate it; load it before starting an agent for such work. Smallest sufficient change, a written Done block, evidence at the tested head. Skip writing, conversation and admin tasks.
+description: Engineering mode for implementing, debugging, refactoring, reviewing, investigating or designing code, deciding how code should behave, and for its PRs and diagrams, whether you do the work or delegate it; load it before starting an agent for such work. Smallest sufficient change, a written Done block, evidence at the tested head. Skip writing, conversation and admin tasks.
 ---
 
 # Auto Drew
