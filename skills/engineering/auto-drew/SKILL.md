@@ -27,11 +27,6 @@ routed file when its moment arrives, not before; a trivial task reaches none.
   or act on it → `../benchmark-checklist/SKILL.md` and **Explain the Number**.
 - The same mistake seen a second time, by you or in the task's history →
   `../correct/SKILL.md`.
-- Changing a failure path (retry, error handling, rollback, timeout) or a
-  flaky test, before calling it fixed → **Prove It Works**. Exercise the path
-  for real (a focused failure or controlled rerun) or report it unverified. A
-  flake fix states its clean-run count: about 3/p runs bounds failure rate p at
-  95 % (60 for 1 in 20).
 - A system-shape decision (a new service, store, process boundary or protocol)
   → `../architect/SKILL.md`.
 - States and transitions scattered across code, impossible states seen, or
@@ -59,9 +54,10 @@ sets its scope; installation alone never earns a read.
 
 ## Principles
 
-Read the leaf in full for any principle you apply. Cite in your report only
-routed files and leaves you read this session, and only where one changed a
-decision or a check.
+Each line gives a moment and the gist of a principle; the gist is not the
+principle. When a moment arrives in non-trivial work, read that leaf in full
+before acting on it. Cite in your report only routed files and leaves you read
+this session, and only where one changed a decision or a check.
 
 **Core**
 
@@ -69,8 +65,8 @@ decision or a check.
   refactoring, sizing a diff, or about to add a layer. Prefer deletion and the
   smallest sufficient change.
 - **Foundational Thinking** (`../principle-foundational-thinking/SKILL.md`):
-  before writing logic. Settle core types, data structures and shared state
-  first.
+  a new feature, before writing its logic. Settle core types, data structures
+  and shared state first.
 - **Redesign from First Principles**
   (`../principle-redesign-from-first-principles/SKILL.md`): a new requirement
   meets an existing design. Redesign as if it had been there from the start.
@@ -121,8 +117,11 @@ decision or a check.
 
 **Verification**
 
-- **Prove It Works** (`../principle-prove-it-works/SKILL.md`): before calling
-  any task done. Check the real artifact, not a proxy or "it compiles".
+- **Prove It Works** (`../principle-prove-it-works/SKILL.md`): changing a
+  failure path (retry, error handling, rollback, timeout) or a flaky test, or
+  before calling a fix or feature done. Exercise the real artifact or report it
+  unverified; a flake fix states its clean-run count (about 3/p runs bound
+  failure rate p at 95 %).
 - **Fix Root Causes** (`../principle-fix-root-causes/SKILL.md`): debugging.
   Fix where the system first went wrong; a guard counts only when the state it
   handles is legitimate.
