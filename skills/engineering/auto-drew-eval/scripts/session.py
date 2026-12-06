@@ -6,11 +6,30 @@ import datetime
 import hashlib
 import json
 import re
+import subprocess
 from pathlib import Path
 
 from evaluate import DEFAULT_SUITE, expand, load
 
 FORMATS = {'rollout', 'exec', 'claude'}
+
+
+def project_identity(project):
+    """Map a Git worktree to its main checkout; matches auto-drew's task.py."""
+    project = project.expanduser().resolve()
+    try:
+        result = subprocess.run(['git', '-C', str(project), 'rev-parse', '--path-format=absolute',
+                                 '--git-common-dir', '--show-toplevel'], capture_output=True, text=True)
+    except OSError:
+        return project
+    lines = result.stdout.splitlines()
+    if result.returncode != 0 or len(lines) != 2:
+        return project
+    common, top = (Path(line).resolve() for line in lines)
+    if not project.is_relative_to(top):
+        return project
+    main = common.parent if common.name == '.git' else common
+    return main / project.relative_to(top)
 
 
 def review_directory(project, case_id, label, store=None):
@@ -19,7 +38,7 @@ def review_directory(project, case_id, label, store=None):
         if safe != value:
             safe += '-' + hashlib.sha256(value.encode()).hexdigest()[:8]
         return safe
-    project = project.expanduser().resolve()
+    project = project_identity(project)
     project_id = name(project.name) + '-' + hashlib.sha256(str(project).encode()).hexdigest()[:8]
     root = (store or Path.home() / '.agent/auto-drew').expanduser().resolve()
     run = name(label) + '-' + datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
@@ -356,8 +375,8 @@ def main():
         if args.session and not args.format:
             raise ValueError('Explicit sessions require --format')
         history = read_history(args.history) if args.history else None
-        project = (args.project or (Path(history['project']) if history else Path.cwd())).expanduser().resolve()
-        if history and str(project) != history['project']:
+        project = project_identity(args.project or (Path(history['project']) if history else Path.cwd()))
+        if history and project != project_identity(Path(history['project'])):
             raise ValueError('Project does not match task history')
         packet, observation = prepare(args.session, args.format, cases[0], args.label, args.todo, history)
         task_id = history['task_id'] if history else args.case_id
