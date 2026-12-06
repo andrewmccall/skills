@@ -9,6 +9,7 @@ on:
       - evals/engineering/**
       - scripts/package-engineering-plugin.sh
       - scripts/validate-engineering.py
+      - scripts/host-metadata.py
       - .github/workflows/engineering.yml
       - .agents/plugins/marketplace.json
       - .claude-plugin/marketplace.json
@@ -19,6 +20,7 @@ on:
       - evals/engineering/**
       - scripts/package-engineering-plugin.sh
       - scripts/validate-engineering.py
+      - scripts/host-metadata.py
       - .github/workflows/engineering.yml
       - .agents/plugins/marketplace.json
       - .claude-plugin/marketplace.json

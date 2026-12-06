@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -66,9 +67,13 @@ else:
     sys.exit(8)
 ''')
         fake.chmod(0o755)
-        host = {key: value for key, value in os.environ.items() if key != 'CLAUDECODE'}
+        self.leaf(self.sources[0], 'auto-drew', 'Read `../how/SKILL.md` when it is earned.')
+        host = {key: value for key, value in os.environ.items()
+                if key not in ('CLAUDECODE', 'CODEX_THREAD_ID', 'COPILOT_CLI', 'CODEX_HOME', 'COPILOT_HOME')}
+        self.home = self.root / 'home'
+        self.home.mkdir()
         self.env = {**host, 'PATH': str(self.bin) + os.pathsep + os.environ['PATH'],
-                    'AUTO_DREW_TEST_ROOT': str(self.root)}
+                    'AUTO_DREW_TEST_ROOT': str(self.root), 'HOME': str(self.home)}
 
     def leaf(self, source, name, body='Fixture body.'):
         folder = source / 'skills' / name
@@ -76,7 +81,9 @@ else:
         (folder / 'SKILL.md').write_text(f'---\nname: {name}\ndescription: Fixture skill.\n---\n\n{body}\n')
         return folder
 
-    def run_setup(self, *args, script=None, env=None):
+    def run_setup(self, *args, script=None, env=None, agent='codex'):
+        if agent and '--agent' not in args:
+            args = (*args, '--agent', agent)
         return subprocess.run(['bash', str(script or SKILL / 'scripts/setup.sh'), *args,
                                '--source', str(self.sources[0]),
                                '--matt-source', str(self.sources[1]),
@@ -117,6 +124,7 @@ else:
 
     def test_global_scope_and_agent_reach_cli_without_project_writes(self):
         result = self.run_setup('update', '--global', '--agent', 'cursor')
+        self.assertIn('No worker agent definition for cursor', result.stdout)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.root / 'global/principle-first/SKILL.md').is_file())
         self.assertTrue((self.root / 'global/diagram-design/SKILL.md').is_file())
@@ -129,15 +137,53 @@ else:
         args = call['args'][call['args'].index('--agent') + 1:]
         return args[:next(i for i, arg in enumerate(args) if arg.startswith('-'))]
 
-    def test_default_agent_follows_running_host(self):
-        result = self.run_setup('--global')
+    def test_nearest_host_process_wins_and_unknown_host_is_an_error(self):
+        self.assertEqual(setup.host_agent({'CLAUDECODE': '1'}, ['zsh', 'codex', 'zsh', 'claude']), 'codex')
+        self.assertEqual(setup.host_agent({'CLAUDECODE': '1'}, ['bash', 'copilot', 'claude']), 'github-copilot')
+        self.assertEqual(setup.host_agent({'CLAUDECODE': '1'}, ['zsh', 'tmux']), 'claude-code')
+        self.assertEqual(setup.host_agent({'CODEX_THREAD_ID': 't'}, []), 'codex')
+        with self.assertRaises(ValueError):
+            setup.host_agent({'CLAUDECODE': '1', 'CODEX_THREAD_ID': 't'}, ['zsh'])
+        with self.assertRaises(ValueError):
+            setup.host_agent({}, ['zsh', 'launchd'])
+
+    def test_worker_agent_is_registered_for_each_host(self):
+        authored = self.project / '.codex/agents/auto-drew-worker.toml'
+        result = self.run_setup('--project', str(self.project), '--agent', 'claude-code',
+                                '--agent', 'github-copilot', '--agent', 'codex')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(all(self.agents(call) == ['codex'] for call in self.calls()))
-        (self.root / 'calls.jsonl').unlink()
-        result = self.run_setup('--global', env={**self.env, 'CLAUDECODE': '1'})
+        entry = self.project.resolve() / '.agents/skills/auto-drew'
+        claude = (self.project / '.claude/agents/auto-drew-worker.md').read_text()
+        copilot = (self.project / '.github/agents/auto-drew-worker.agent.md').read_text()
+        codex = tomllib.loads(authored.read_text())
+        for text in (claude, copilot):
+            self.assertIn('skills:\n  - auto-drew\n', text)
+            self.assertIn(f'Read {entry}/references/worker.md before anything else.', text)
+        self.assertEqual(codex['name'], 'auto-drew-worker')
+        self.assertIn(f'Read {entry}/references/worker.md', codex['developer_instructions'])
+        self.assertIn(f'{entry}/SKILL.md', codex['developer_instructions'])
+        self.assertIn('Verified', result.stdout)
+        authored.write_text('name = "auto-drew-worker"\n')
+        result = self.run_setup('update', '--project', str(self.project))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('global for claude-code', result.stdout)
-        self.assertTrue(all(self.agents(call) == ['claude-code'] for call in self.calls()))
+        self.assertEqual(authored.read_text(), 'name = "auto-drew-worker"\n')
+        self.assertIn('Left alone', result.stdout)
+
+    def test_global_worker_agents_follow_host_homes(self):
+        codex_home = self.root / 'codex home'
+        result = self.run_setup('--global', '--agent', 'codex', '--agent', 'claude-code',
+                                env={**self.env, 'CODEX_HOME': str(codex_home)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((codex_home / 'agents/auto-drew-worker.toml').is_file())
+        self.assertTrue((self.home / '.claude/agents/auto-drew-worker.md').is_file())
+        self.assertFalse((self.project / '.codex').exists())
+
+    def test_unreachable_route_fails_verification(self):
+        self.leaf(self.sources[0], 'auto-drew', 'Read `../not-installed/SKILL.md` when it is earned.')
+        result = self.run_setup('--project', str(self.project))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('not readable at ../<name>/SKILL.md', result.stderr)
+        self.assertIn('not-installed', result.stderr)
 
     def test_repeated_agent_installs_once_and_verifies_each(self):
         result = self.run_setup('--global', '--agent', 'codex', '--agent', 'claude-code')

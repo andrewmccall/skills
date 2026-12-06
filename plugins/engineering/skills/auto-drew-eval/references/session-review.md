@@ -308,14 +308,20 @@ edit the harness; distinguish environment fixes from reusable instruction change
 2. Add a realistic regression case and neighbouring negative/boundary case. Keep
    its rubric fixed; do not relax budgets/outcomes to pass a candidate.
 3. Make the smallest change and run repository tests/contract checks.
-4. Rerun paired tasks from the same starting revision/inputs and comparable models,
-   tools and permissions. Record harness revision and actual model/installed skill
-   versions or snapshots when available. This is experiment provenance, not a
-   pinned installer. Use the same action convention/rubric, preferably judging
-   with labels hidden.
-5. Use `evaluate.py compare` to inspect quality, coverage, human decisions, triggers
-   and ceremony together. Repeat representative cases when model variation could
-   explain the result. Keep the change only when evidence supports it.
+4. Before running, write down the outcome checks and the retention threshold
+   (for example: task success up, no intent or destination criterion lost).
+   Rerun paired tasks from the same starting revision/inputs and comparable
+   models, tools and permissions, with variant labels hidden from the judge.
+   Record harness revision and actual model/installed skill versions or
+   snapshots when available. Keep failed and non-adherent runs; check from the
+   transcript that each variant actually read what it claims to have read.
+5. Use `evaluate.py compare`: decide on its Outcomes table. Route use, ceremony
+   and expected-route misses are diagnostics that explain a difference; a
+   candidate that skips an expected skill but meets the outcomes has not
+   regressed. Required-route scoring belongs to explicit capability requests
+   and the routing-contract fixtures. Repeat representative cases when model
+   variation could explain the result. Keep the change only when the outcome
+   evidence clears the threshold.
 
 Rescoring baseline observations proves scoring reproducibility, not improved
 agent behaviour. That requires fresh paired runs. The README's blind adapter

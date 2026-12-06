@@ -1,5 +1,22 @@
 # Session evidence and checkpoints
 
+## task.py
+
+```sh
+python3 /installed/auto-drew/scripts/task.py \
+  --todo /project/.engineering/tasks/fix-queue/TODO.md --task-id fix-queue \
+  --project /project --session /absolute/path/to/session.jsonl --format rollout \
+  --reason 'Verified retry behaviour; remaining failure case recorded'
+```
+
+`--format` is `rollout` (Codex saved session), `exec` (`codex exec --json`) or
+`claude` (Claude Code transcript). Use only a session path the host gave you;
+never scan other sessions to guess one. Supply `--from-line` only for a known
+task-start line. `--store` overrides the shared root
+`~/.agent/auto-drew/<project-id>/<task-id>/`; a Git worktree shares its main
+checkout's project id. Copilot CLI sessions have no format yet: skip `task.py`
+there and name the session folder in the TODO's Sessions section.
+
 Use the host's saved session as the detailed activity record: a Codex rollout or
 `codex exec --json` stream, or a Claude Code transcript under
 `~/.claude/projects/<project-slug>/<session-id>.jsonl` (`task.py`/`session.py`

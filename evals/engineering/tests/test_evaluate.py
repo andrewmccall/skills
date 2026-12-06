@@ -377,6 +377,17 @@ class EvaluationTests(unittest.TestCase):
             del old['summary'][key]
         self.assertIn('criterion pass rate | N/A | 1.000', evalmod.compare(old, report))
 
+    def test_compare_decides_on_outcomes_and_reports_routes_as_diagnostic(self):
+        report = evalmod.score(self.suite, self.routes, self.observations)
+        lean = copy.deepcopy(report)
+        lean['summary']['routing_pass_rate'] = 0.0
+        text = evalmod.compare(report, lean)
+        outcomes, diagnostic = text.split('## Route use and ceremony (diagnostic)')
+        self.assertIn('task success rate', outcomes)
+        self.assertIn('criterion pass rate', outcomes)
+        self.assertNotIn('routing pass rate', outcomes)
+        self.assertIn('routing pass rate | 1.000 | 0.000', diagnostic)
+
     def test_compare_requires_paired_cases(self):
         report=evalmod.score(self.suite,self.routes,self.observations)
         self.assertIn('Delta',evalmod.compare(report,report))

@@ -11,9 +11,8 @@ skill directory; use absolute script paths when working elsewhere. Keep outputs
 under `~/.agent/auto-drew/<project-id>/<task-id>/<run-id>/` (or an explicit store),
 not in this skill or the skills repository. The benchmark paths below are examples.
 
-This scorer and blind adapter runner evaluates the current engineering bundle. The
-suite contains 47 hand-authored scenarios and 24 paraphrases (71 prompts): 9
-negative, 17 positive, 16 boundary and 5 composition cases. The JSON format works
+This scorer and blind adapter runner evaluates the current engineering bundle.
+`evaluate.py validate` prints the suite's current case counts. The JSON format works
 without dependencies. YAML suites/observations also work with PyYAML installed
 with `python3 -m pip install PyYAML`.
 
@@ -157,5 +156,7 @@ python3 scripts/evaluate.py compare \
   --report ~/.agent/auto-drew/benchmark/runs/comparison.md
 ```
 
-Compare paired task quality, observation coverage and ceremony when assessing a
-change to the bundle. The comparison reports each metric separately.
+The comparison puts outcome metrics (task success, criteria by kind, human
+decisions, cost) in one table and route use and ceremony in a second,
+diagnostic table. Keep or reject a bundle change on the first; use the second to
+explain it.

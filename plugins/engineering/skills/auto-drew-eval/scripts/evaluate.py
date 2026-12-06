@@ -354,16 +354,29 @@ def markdown(report):
     return '\n'.join(lines) + '\n'
 
 
+OUTCOME_PREFIXES = ('task_success', 'outcome_', 'criterion_pass_rate', 'criteria_judged', 'missed_human_decision',
+                    'decisions_observed', 'avoidable_human_questions', 'questions_observed',
+                    *(f'{field}_' for field in COST_FIELDS))
+
+
 def compare(before, after):
+    """Outcomes decide an ablation; route use and ceremony are diagnostics beside them."""
     if {c['id'] for c in before['cases']} != {c['id'] for c in after['cases']}:
         raise ValueError('Comparison requires the same observed case set')
-    lines = ['# Engineering comparison', '', 'Compare like-for-like cases, provenance and outcome coverage before interpreting deltas.', '', '| Metric | Baseline | Candidate | Delta |', '|---|---:|---:|---:|']
     # A report from an older scorer lacks newer metrics; show them as N/A rather than dropping them.
-    for key in dict.fromkeys([*before['summary'], *after['summary']]):
-        if key == 'missing_observations': continue
-        first, second = before['summary'].get(key), after['summary'].get(key)
-        delta = second - first if number(first) and number(second) else None
-        lines.append(f'| {key.replace("_", " ")} | {fmt(first)} | {fmt(second)} | {fmt(delta)} |')
+    keys = [k for k in dict.fromkeys([*before['summary'], *after['summary']]) if k != 'missing_observations']
+    outcome = [k for k in keys if k.startswith(OUTCOME_PREFIXES)]
+    header = ['| Metric | Baseline | Candidate | Delta |', '|---|---:|---:|---:|']
+    def rows(selected):
+        for key in selected:
+            first, second = before['summary'].get(key), after['summary'].get(key)
+            delta = second - first if number(first) and number(second) else None
+            yield f'| {key.replace("_", " ")} | {fmt(first)} | {fmt(second)} | {fmt(delta)} |'
+    lines = ['# Engineering comparison', '', 'Compare like-for-like cases, provenance and outcome coverage before interpreting deltas.',
+             '', '## Outcomes', '', 'Keep or reject a change on these.', '', *header, *rows(outcome),
+             '', '## Route use and ceremony (diagnostic)', '',
+             'Explain outcome differences with these; a candidate that misses an expected route but meets the outcomes has not regressed.',
+             '', *header, *rows([k for k in keys if k not in outcome])]
     return '\n'.join(lines) + '\n'
 
 

@@ -3,18 +3,24 @@
 First install the entry skills through the skills CLI:
 
 ```sh
-npx skills@latest add andrewmccall/skills --agent codex claude-code --skill auto-drew auto-drew-setup auto-drew-eval --yes
+npx skills@latest add andrewmccall/skills --agent claude-code codex github-copilot --skill auto-drew auto-drew-setup auto-drew-eval --yes
 ```
 
 Name only the agents you use. Each agent reads its own skill directory, so a skill
 installed for Codex alone is invisible to Claude Code.
 
-Then invoke `$auto-drew-setup`. It asks whether to install locally for the current
-project or globally for all projects, unless you already chose a scope. Setup
-installs the engineering specialists including `diagram-design`, all current
-Poteto principle skills and support such as `writing-for-agents`, then verifies
-that they are readable. Setup targets the agent it runs in (`claude-code` inside
-Claude Code, otherwise `codex`); pass `--agent` once per agent to cover several.
+Then invoke `auto-drew-setup` by name (`/auto-drew-setup` in Claude Code and
+Copilot CLI, `$auto-drew-setup` in Codex); it is explicit-only. It asks whether to
+install locally for the current project or globally for all projects, unless you
+already chose a scope. Setup installs the engineering specialists including
+`diagram-design`, all current Poteto principle skills and support such as
+`writing-for-agents`, then verifies that each routed skill is readable at
+`../<name>/SKILL.md` from the installed `auto-drew`. It also registers an
+`auto-drew-worker` agent for each host: `~/.claude/agents/` (Claude Code),
+`$CODEX_HOME/agents/` (Codex) and `$COPILOT_HOME/agents/` (Copilot CLI), or
+`.claude/agents/`, `.codex/agents/` and `.github/agents/` for a project. Setup
+targets the host it runs in, found from the nearest host process; pass `--agent`
+once per host to cover several, and always when running it from a plain shell.
 The initial CLI command installs locally; add `--global` if you want the entry
 skills themselves available everywhere before invoking setup.
 
@@ -31,8 +37,8 @@ bash /installed/auto-drew-setup/scripts/setup.sh install --global
 ```
 
 Without a scope flag, an interactive run asks local or global and defaults to the
-current project. Non-interactive runs require a scope flag. `--agent` selects a
-host other than the default Codex, and `--dry-run` shows the discovered commands
+current project. Non-interactive runs require a scope flag. `--agent` selects the
+host (`claude-code`, `codex`, `github-copilot`), and `--dry-run` shows the discovered commands
 without installing. Run `--help` for source overrides and other options.
 
 ## Updating
@@ -61,9 +67,19 @@ The script uses [Matt Pocock's skills](https://github.com/mattpocock/skills),
 [Cathryn Lavery's Diagram Design](https://github.com/cathrynlavery/diagram-design).
 It installs upstream files unchanged through the skills CLI, which owns installation paths and update
 metadata. No additional dependency lock or installation database is maintained.
-Competing top-level modes are excluded. Auto Drew reads full principle context
-through its [principle index](../skills/engineering/auto-drew/references/principles.md)
-when the work earns it.
+Competing top-level modes are excluded. Auto Drew reads a routed skill by path
+when one of its triggers fires.
+
+## Hosts and agents
+
+Auto Drew names tools generically; one adapter per host in
+[references/harness/](../skills/engineering/auto-drew/references/harness/) maps
+them for Claude Code, Codex and Copilot CLI. `disable-model-invocation: true` in
+`SKILL.md` is the one explicit-only mark; `scripts/host-metadata.py`, run by the
+package script, derives Codex's `agents/openai.yaml` policy from it, and
+validation fails when the two drift. A parent starting an agent puts
+`Read <auto-drew>/references/worker.md before anything else.` first in the
+kickoff, using the `auto-drew-worker` agent type where setup registered one.
 
 ## Testing and formal verification
 
