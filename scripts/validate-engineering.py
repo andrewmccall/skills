@@ -5,7 +5,6 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-import yaml
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -15,7 +14,26 @@ def tree(path):
             if p.is_file() and '__pycache__' not in p.parts and p.suffix != '.pyc'}
 
 
+PRINCIPLE=re.compile(r'`\.\./(principle-[a-z0-9-]+)/SKILL\.md`')
+
+
+def principle_index(skill):
+    """Return the principles auto-drew indexes: each linked exactly once, all under ## Principles."""
+    text=skill.read_text()
+    section=re.search(r'^## Principles\n(.*?)(?=^## )',text,re.S|re.M)
+    if not section:
+        raise ValueError(f'{skill.relative_to(ROOT)} has no ## Principles index')
+    everywhere=PRINCIPLE.findall(text)
+    indexed=PRINCIPLE.findall(section.group(1))
+    repeated=sorted({name for name in everywhere if everywhere.count(name)>1})
+    if repeated or len(everywhere)!=len(indexed):
+        raise ValueError(f'{skill.relative_to(ROOT)}: link each principle once, in ## Principles '
+                         f'(repeated: {", ".join(repeated) or "none"})')
+    return set(indexed)
+
+
 def validate():
+    import yaml  # only the full validation needs PyYAML; the index check runs without it
     source=ROOT/'skills/engineering'
     package=ROOT/'plugins/engineering'
     metadata=subprocess.run([sys.executable,str(ROOT/'scripts/host-metadata.py'),'--check',str(source)],capture_output=True,text=True)
@@ -26,10 +44,11 @@ def validate():
             found=re.search(r'\b(survival|ashes|footsteps)\b',path.read_text(),re.I)
             if found:
                 raise ValueError(f'{path.relative_to(ROOT)} names a private project ({found.group(0)}); use a neutral example')
-    words={source/'auto-drew/SKILL.md':1500,source/'auto-drew/references/worker.md':200}
+    words={source/'auto-drew/SKILL.md':1800,source/'auto-drew/references/worker.md':200}
     for path,limit in words.items():
         if len(path.read_text().split())>limit:
             raise ValueError(f'{path.relative_to(ROOT)} exceeds {limit} words')
+    principle_index(source/'auto-drew/SKILL.md')
     if tree(source)!=tree(package/'skills'):
         raise ValueError('Generated engineering skills differ; regenerate the package')
     for base in [source,package/'skills']:

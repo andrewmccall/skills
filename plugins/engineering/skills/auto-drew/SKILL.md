@@ -20,20 +20,13 @@ names with it. Routed skills sit beside this one; read them at
 
 Each line is a moment and the file to read in full when it happens. Read a
 routed file when its moment arrives, not before; a trivial task reaches none.
-Cite in your report only files you read this session, and only where one
-changed a decision or a check.
 
 - A change other code, users or services depend on (shared module, config,
   schema, endpoint), before merge → `../blast-radius/SKILL.md`.
 - A number you measured (speed-up, regression, eval score), before you report
-  or act on it → `../benchmark-checklist/SKILL.md` and
-  `../principle-explain-the-number/SKILL.md`.
+  or act on it → `../benchmark-checklist/SKILL.md` and **Explain the Number**.
 - The same mistake seen a second time, by you or in the task's history →
   `../correct/SKILL.md`.
-- Changing a failure path (retry, error handling, rollback, timeout) or a
-  flaky test, before calling it fixed → `../principle-prove-it-works/SKILL.md`. Exercise the path for real (a focused
-  failure or controlled rerun) or report it unverified. A flake fix states its
-  clean-run count: about 3/p runs bounds failure rate p at 95 % (60 for 1 in 20).
 - A system-shape decision (a new service, store, process boundary or protocol)
   → `../architect/SKILL.md`.
 - States and transitions scattered across code, impossible states seen, or
@@ -58,6 +51,104 @@ changed a decision or a check.
 A named file missing at its path: say so once, continue with ordinary
 judgement, and point to `auto-drew-setup`. An explicit request for a specialist
 sets its scope; installation alone never earns a read.
+
+## Principles
+
+Each line gives a moment and the gist of a principle; the gist is not the
+principle. When a moment arrives in non-trivial work, read that leaf in full
+before acting on it. Cite in your report only routed files and leaves you read
+this session, and only where one changed a decision or a check.
+
+**Core**
+
+- **Laziness Protocol** (`../principle-laziness-protocol/SKILL.md`):
+  refactoring, sizing a diff, or about to add a layer. Prefer deletion and the
+  smallest sufficient change.
+- **Foundational Thinking** (`../principle-foundational-thinking/SKILL.md`):
+  a new feature, before writing its logic. Settle core types, data structures
+  and shared state first.
+- **Redesign from First Principles**
+  (`../principle-redesign-from-first-principles/SKILL.md`): a new requirement
+  meets an existing design. Redesign as if it had been there from the start.
+- **Attack the Premise** (`../principle-attack-the-premise/SKILL.md`): two
+  fixes sharing one assumption failed the same check. Test the assumption
+  itself before another fix.
+- **Subtract Before You Add** (`../principle-subtract-before-you-add/SKILL.md`):
+  ordering an addition, refactor or rewrite. Remove dead weight first, then
+  build on the simpler base.
+- **Minimize Reader Load** (`../principle-minimize-reader-load/SKILL.md`): code
+  that is hard to trace. Cut layers and hidden state; inline one-caller
+  wrappers.
+- **Outcome-Oriented Execution**
+  (`../principle-outcome-oriented-execution/SKILL.md`): a phased rewrite or
+  migration. Converge on the target shape; skip throwaway compatibility
+  stages.
+- **Experience First** (`../principle-experience-first/SKILL.md`): a product,
+  UX or scope trade-off. Favour the user over build convenience.
+- **Exhaust the Design Space** (`../principle-exhaust-the-design-space/SKILL.md`):
+  an interaction or architecture with no precedent here. Prototype two or three
+  rivals and compare first.
+- **Build the Lever** (`../principle-build-the-lever/SKILL.md`): any
+  non-trivial edit, migration, analysis or check. Build a rerunnable script or
+  generator that does or proves it.
+
+**Architecture**
+
+- **Model the Domain** (`../principle-model-the-domain/SKILL.md`): stateful
+  logic, heavy branching, or one shape assumption repeated across files. Encode
+  the domain in one structure (state machine, typed model, table, reducer).
+- **Boundary Discipline** (`../principle-boundary-discipline/SKILL.md`): wiring
+  validation, error handling or framework adapters. Guard at system edges,
+  trust internal types, keep business logic pure.
+- **Type System Discipline** (`../principle-type-system-discipline/SKILL.md`):
+  designing a type or signature. Make illegal states unrepresentable; parse
+  outside data at the edge.
+- **Make Operations Idempotent**
+  (`../principle-make-operations-idempotent/SKILL.md`): a command, step or
+  loop that may crash and retry. Every rerun converges on the same end state.
+- **Migrate Callers Then Delete Legacy APIs**
+  (`../principle-migrate-callers-then-delete-legacy-apis/SKILL.md`): a new
+  internal API while old callers remain. Move every caller and delete the old
+  API in one wave.
+- **Separate Before Serializing Shared State**
+  (`../principle-separate-before-serializing-shared-state/SKILL.md`): concurrent
+  actors may write the same file, branch, key or object. Remove the sharing
+  before serializing it.
+
+**Verification**
+
+- **Prove It Works** (`../principle-prove-it-works/SKILL.md`): changing a
+  failure path (retry, error handling, rollback, timeout) or a flaky test, or
+  before calling a fix or feature done. Exercise the real artifact or report it
+  unverified; a flake fix states its clean-run count (about 3/p runs bound
+  failure rate p at 95 %).
+- **Fix Root Causes** (`../principle-fix-root-causes/SKILL.md`): debugging.
+  Fix where the system first went wrong; a guard counts only when the state it
+  handles is legitimate.
+- **Sequence Verifiable Units** (`../principle-sequence-verifiable-units/SKILL.md`):
+  multi-step work, and stacking commits or PRs. Cut it into small units that
+  each end in a check, passed before the next.
+- **Test Behavior, Not Implementation**
+  (`../principle-test-behavior-not-implementation/SKILL.md`): writing, changing
+  or keeping a test. Assert what callers observe, not internals.
+- **Explain the Number** (`../principle-explain-the-number/SKILL.md`): before
+  measuring, and before trusting, reporting or acting on a measured number.
+  Find what limits it and rule out that it measured something else.
+
+**Delegation**
+
+- **Guard the Context Window** (`../principle-guard-the-context-window/SKILL.md`):
+  large outputs, long files, repeated reads or fan-out planning. Send bulk to
+  subagents; keep summaries in the main thread.
+- **Never Block on the Human** (`../principle-never-block-on-the-human/SKILL.md`):
+  about to ask "should I do X?" on reversible work. Do it and show the result.
+
+**Meta**
+
+- **Encode Lessons in Structure**
+  (`../principle-encode-lessons-in-structure/SKILL.md`): writing the same
+  instruction a second time. Make it a lint, flag, runtime check or script
+  instead.
 
 ## Agents
 
@@ -99,8 +190,7 @@ when evidence changes the problem.
   changed surface through its real interface, inspect the result, revise.
   Match the check to the consequence; reuse existing checks before building
   new ones. Prefer deleting or simplifying to adding; prefer a coherent
-  redesign to another patch on a shape that no longer fits. Encode a repeated
-  lesson in a test, type, script or structure before adding prose.
+  redesign to another patch on a shape that no longer fits.
 
 ## Task state
 

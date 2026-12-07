@@ -68,7 +68,10 @@ The script uses [Matt Pocock's skills](https://github.com/mattpocock/skills),
 It installs upstream files unchanged through the skills CLI, which owns installation paths and update
 metadata. No additional dependency lock or installation database is maintained.
 Competing top-level modes are excluded. Auto Drew reads a routed skill by path
-when one of its triggers fires.
+when one of its triggers fires, and a principle leaf when its line in the
+`## Principles` index applies: one line per pstack `principle-*` leaf, grouped as
+pstack groups them. Validation fails if a principle is linked outside that index
+or twice.
 
 ## Hosts and agents
 
