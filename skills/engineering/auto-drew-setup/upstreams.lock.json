@@ -23,6 +23,11 @@
           "skillFolderHash": "cc8ff87b358cf0330007c7538574bc274154869a",
           "computedHash": "2ec305e94fd9cc7fb73af2d068c70ab9afe7f9a90d5a0dfb982b00a8f8f350a3"
         },
+        "handoff": {
+          "path": "skills/productivity/handoff",
+          "skillFolderHash": "44fecd2acde867438e5373f50921487af6313a83",
+          "computedHash": "1b0bcb3a4fc86b2fd3ced50146d519ae7a244097b56c9ae5c806e81654fddafb"
+        },
         "retro": {
           "path": "skills/engineering/retro",
           "skillFolderHash": "b7bdff12ff1cf78179978ea0d316cff643b0cbc7",
@@ -73,6 +78,11 @@
           "skillFolderHash": "4e7454c598aac315f806ac37c078fc1e9d9ad4d9",
           "computedHash": "856ea049e6e5db3a5fbcf797d9d81c852c7f9de0903de0ec802ed70565e923a9"
         },
+        "create-verification-skill": {
+          "path": "skills/create-verification-skill",
+          "skillFolderHash": "764e15418d818e1bf4e9805dbed3d5bb7a9d83f7",
+          "computedHash": "8922d9f88a8376171d1c267f9a5e39e8e02e645f73db2a47d634d1502e53807b"
+        },
         "how": {
           "path": "skills/how",
           "skillFolderHash": "c0233e8d7feff6a9617ca56c47b9f310324e9391",
@@ -92,6 +102,11 @@
           "path": "skills/maintain-formal-verification-skill",
           "skillFolderHash": "0d662c23552fc4f674fc320a6fdd1c5780b6ca06",
           "computedHash": "b981ab979162b8c859b9d37896c8b3a43964830c838ddb526eca020a436c845f"
+        },
+        "maintain-verification-skill": {
+          "path": "skills/maintain-verification-skill",
+          "skillFolderHash": "b66fed47446295e2048902c7d0526feb378a7376",
+          "computedHash": "da23f8f80fb3730279fcc332fd9c30327f28889ee7bc71391b9dcaccf77f04bd"
         },
         "principle-attack-the-premise": {
           "path": "skills/principle-attack-the-premise",
@@ -217,6 +232,16 @@
           "path": "skills/reflect",
           "skillFolderHash": "e8fe87830549379a4ea06d0cea8634d3c10b1168",
           "computedHash": "300078c383d29d2217cb298c09c51d45bebafb6c0dff6f874eaebc43891e2d1c"
+        },
+        "sharpen": {
+          "path": "skills/sharpen",
+          "skillFolderHash": "ac315e8dcc8f49833d95c2105c95a60803363d34",
+          "computedHash": "242229b951432870ae909a52dabefd5114573f33ff6dd027b3aae632a8594969"
+        },
+        "show-me-your-work": {
+          "path": "skills/show-me-your-work",
+          "skillFolderHash": "df6c6f089da420504ec48a98910cf586baaede3b",
+          "computedHash": "f0d5b81697da7dd65c5ba90a1c4cbfce8f0549f052b7350ec57e39f5e7e680f9"
         },
         "statechart": {
           "path": "skills/statechart",

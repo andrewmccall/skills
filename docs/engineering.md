@@ -71,9 +71,10 @@ and validation fails when the index and the locked principles differ. A selected
 link, a skill name in backticks, `**name** skill` or `**name** principle skill`,
 or `Skill tool with "name"`; plain prose that happens to match a skill name does
 not count. Competing top-level modes (`poteto-mode`, `figure-it-out`, the
-upstream setup skills) are never installed. `show-me-your-work`, which sends
-session transcripts to another vendor, is no longer installed: nothing routed
-needs it. A skill keeps the source it is locked to when two sources ship the
+upstream setup skills) are never installed. `show-me-your-work` is routed for
+long or unattended work; its cross-model review sends the run transcript to
+another vendor's model, so Auto Drew runs that review only with the user's
+consent. A skill keeps the source it is locked to when two sources ship the
 same name (`tdd`).
 
 ## Updating
@@ -113,7 +114,10 @@ kickoff, using the `auto-drew-worker` agent type where setup registered one.
 ## Testing and formal verification
 
 End-to-end checks through the real entry point are Auto Drew's evidence of done.
-`tdd` is reserved for narrow edges, rules or algorithms that path cannot reach
+A project's own `verify-<app>` skill drives that entry point when it has one;
+pstack's `create-verification-skill` writes one when the app has no scripted
+way to drive it, and `maintain-verification-skill` corrects it when a mapped
+feature changes or its steps fail. `tdd` is reserved for narrow edges, rules or algorithms that path cannot reach
 cheaply, or for explicit test-first requests. When a promise depends on event
 ordering, concurrency or retries, pstack's beta `create-formal-verification-skill`
 models it, usually in TLA+, and its `statechart` dependency draws the result.

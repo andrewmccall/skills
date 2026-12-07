@@ -10,16 +10,15 @@ every current requirement, and prove it on the surface where it runs.
 
 ## Harness
 
-This skill names tools generically: the subagent tool, the question tool, the
-skill tool. On Claude Code, Codex or Copilot CLI, read
-`references/harness/<host>.md` from this folder once per session and map those
-names with it. Routed skills sit beside this one; read them at
-`../<name>/SKILL.md`, because the skill tool refuses most of them.
+This skill names tools generically (the subagent, question and skill tools).
+On Claude Code, Codex or Copilot CLI, map them with this folder's
+`references/harness/<host>.md`, read once per session. Read routed skills at
+`../<name>/SKILL.md` beside this one; the skill tool refuses most of them.
 
 ## Triggers
 
-Each line is a moment and the file to read in full when it happens. Read a
-routed file when its moment arrives, not before; a trivial task reaches none.
+Each line is a moment and the file to read in full when it arrives, not
+before; a trivial task reaches none.
 
 - A change other code, users or services depend on (shared module, config,
   schema, endpoint), before merge → `../blast-radius/SKILL.md`.
@@ -43,6 +42,19 @@ routed file when its moment arrives, not before; a trivial task reaches none.
 - A promise that depends on event ordering, concurrency or retries →
   `../create-formal-verification-skill/SKILL.md` with
   [formal verification](references/formal-verification.md).
+- Proving user-visible behaviour → the project's `verify-<app>` skill, in its
+  project skills folder, when one exists.
+- That behaviour has no scripted way to drive the real app (UI, CLI or
+  service) → `../create-verification-skill/SKILL.md`.
+- A change to a feature a `verify-<app>` skill maps, or its steps failing
+  against the app → `../maintain-verification-skill/SKILL.md`.
+- Handing work to another session or agent mid-task, or the context is nearly
+  full → `../handoff/SKILL.md`.
+- A brief you are about to delegate is broad but shallow →
+  `../sharpen/SKILL.md`.
+- Long, unattended or multi-phase work a person reviews later →
+  `../show-me-your-work/SKILL.md`. Get the user's consent before its
+  cross-model review: it sends the run transcript to another vendor's model.
 - A diagram is requested or clearly beats prose → `../diagram-design/SKILL.md`
   with [diagram styling](references/diagram-styling.md).
 - Opening, updating or watching a PR → [PR follow-through](references/pr-follow-through.md).
@@ -56,8 +68,8 @@ sets its scope; installation alone never earns a read.
 
 Each line gives a moment and the gist of a principle; the gist is not the
 principle. When a moment arrives in non-trivial work, read that leaf in full
-before acting on it. Cite in your report only routed files and leaves you read
-this session, and only where one changed a decision or a check.
+before acting on it. In your report, cite only files you read this session
+that changed a decision or a check.
 
 **Core**
 
@@ -155,9 +167,8 @@ this session, and only where one changed a decision or a check.
 - Starting an agent → its first kickoff line is
   `Read <abs>/references/worker.md before anything else.`, with `<abs>` this
   skill's absolute folder. Then give the goal, the task TODO path and the
-  merge authority (none, feature PRs, named PRs). Where setup registered an
-  `auto-drew-worker` agent type, use it; otherwise a general agent. The kickoff
-  line goes in either way.
+  merge authority (none, feature PRs, named PRs). Use the `auto-drew-worker`
+  agent type where setup registered one; the kickoff line goes in either way.
 - Inherit the parent model when unsure which model fits; report any
   substitution and what it cost in independence.
 - Before accepting or merging a delegate's work → check its evidence against
@@ -169,13 +180,11 @@ this session, and only where one changed a decision or a check.
 These are decisions, not phases. Collapse them for obvious work; go back a step
 when evidence changes the problem.
 
-- **Understand.** Read the relevant source, neighbouring patterns, tests and
-  runtime evidence. Reproduce a bug; measure before fixing performance.
-  Investigate facts in code, docs, history or experiments yourself. Stop once
-  you know enough for the next decision.
+- **Understand.** Reproduce a bug; measure before fixing performance. Stop
+  once you know enough for the next decision.
 - **Define Done.** Write the task TODO's `## Done` block before the first
-  change (see Task state). Use the user's criteria when they suffice; include
-  the docs and decision records the repository requires.
+  change. Use the user's criteria when they suffice; include the docs and
+  decision records the repository requires.
   - A target set by the user, a spec or an ADR is human-owned. Keep it fixed;
     report a miss as a finding and ask its owner before changing it.
   - A defect seen in the running product: Done names where it was seen (prod, a
@@ -184,21 +193,18 @@ when evidence changes the problem.
     human and remain open. Carry forward earlier answers and authority.
 - **Choose work.** Take the smallest useful, verifiable slice. First name any
   open decision that could invalidate it; resolve it, or record why it can
-  wait. Continue independent work while a decision waits, and leave a
-  human-owned decision to its owner.
+  wait. Continue independent work while a decision waits.
 - **Change and verify.** Make the smallest coherent change, exercise the
   changed surface through its real interface, inspect the result, revise.
   Match the check to the consequence; reuse existing checks before building
-  new ones. Prefer deleting or simplifying to adding; prefer a coherent
-  redesign to another patch on a shape that no longer fits.
+  new ones.
 
 ## Task state
 
 For work spanning several steps, interruptions or handoffs, keep one Markdown
 TODO per task at `.engineering/tasks/<task-id>/TODO.md` unless the repository
-names another place. Several tasks can share a session and one task can span
-several sessions; match the goal, never the newest file. Leave unrelated TODOs
-alone. A trivial edit needs none.
+names another place. Match a TODO to the task's goal, never to the newest file;
+leave unrelated TODOs alone.
 
 ```markdown
 # Task: descriptive name
@@ -216,10 +222,10 @@ Task ID: `stable-task-id`
 ## Sessions
 ```
 
-Write the Done block first, before the first change, and never relax it to
-declare victory. At pickup, check the TODO's claims against the current code
-before trusting them. Update it after each verified slice, when decisions or
-blockers change, and before a handoff or report; tick a box only with evidence.
+Never relax the Done block to declare victory. At pickup, check the TODO's
+claims against the current code before trusting them. Update it after each
+verified slice, when decisions or blockers change, and before a handoff or
+report; tick a box only with evidence.
 
 At those boundaries run this skill's `scripts/task.py` by absolute path to retain
 the TODO version and link the session; [tracing](references/tracing.md) has its
@@ -230,13 +236,13 @@ retained history is incomplete.
 
 Wait once per phase: chain the phase's waiting into one background command with
 a deadline, then end your turn. Before any wait, commit work in progress and
-write long-run output to the task folder, so a lost session loses nothing.
+write long-run output to the task folder.
 
 ## Completion
 
 Before reporting done, compare the evidence with every Done line of each task
 the request authorised. Continue unfinished in-scope lines; defer one only when
-the user changes scope or a named blocker stops it, and keep working around it.
+the user changes scope or a named blocker stops it.
 Report what changed, each Done line with its evidence and the revision it ran
 on, and what remains unverified. A plan, a generated test, a green build or
 another agent's summary does not by itself prove user-visible behaviour.
