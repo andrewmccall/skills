@@ -47,14 +47,14 @@ before; a trivial task reaches none.
   when one exists.
 - That behaviour has no scripted way to drive the real app (UI, CLI or
   service) → `../create-verification-skill/SKILL.md`.
-- Your change alters a feature a `verify-<app>` skill maps, or its steps fail
-  against the app → `../maintain-verification-skill/SKILL.md`.
+- Before changing a feature a `verify-<app>` skill maps, or when its steps
+  fail against the app → `../maintain-verification-skill/SKILL.md`.
 - Handing work to another session or agent mid-task, or the context is nearly
   full → `../handoff/SKILL.md`.
 - A brief you are about to delegate is broad but shallow →
   `../sharpen/SKILL.md`.
-- Working unattended, or long multi-phase work a person reviews later, before
-  the first change → `../show-me-your-work/SKILL.md`. Get the user's consent
+- Before the first change of unattended or long multi-phase work a person
+  reviews later → `../show-me-your-work/SKILL.md`. Get the user's consent
   before its cross-model review: it sends the run transcript to another
   vendor's model.
 - A diagram is requested or clearly beats prose → `../diagram-design/SKILL.md`
