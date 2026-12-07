@@ -10,10 +10,11 @@ every current requirement, and prove it on the surface where it runs.
 
 ## Harness
 
-This skill names tools generically (the subagent, question and skill tools).
-On Claude Code, Codex or Copilot CLI, map them with this folder's
-`references/harness/<host>.md`, read once per session. Read routed skills at
-`../<name>/SKILL.md` beside this one; the skill tool refuses most of them.
+On Claude Code, Codex or Copilot CLI, map this skill's generic tool names
+(subagent, question and skill tools) with this folder's
+`references/harness/<host>.md`, read once per session. Read routed skills with
+your file-read tool at `../<name>/SKILL.md` beside this one; the skill tool
+refuses most of them.
 
 ## Triggers
 
@@ -42,19 +43,20 @@ before; a trivial task reaches none.
 - A promise that depends on event ordering, concurrency or retries →
   `../create-formal-verification-skill/SKILL.md` with
   [formal verification](references/formal-verification.md).
-- Proving user-visible behaviour → the project's `verify-<app>` skill, in its
-  project skills folder, when one exists.
+- Proving user-visible behaviour → the project's own `verify-<app>` skill,
+  when one exists.
 - That behaviour has no scripted way to drive the real app (UI, CLI or
   service) → `../create-verification-skill/SKILL.md`.
-- A change to a feature a `verify-<app>` skill maps, or its steps failing
+- Your change alters a feature a `verify-<app>` skill maps, or its steps fail
   against the app → `../maintain-verification-skill/SKILL.md`.
 - Handing work to another session or agent mid-task, or the context is nearly
   full → `../handoff/SKILL.md`.
 - A brief you are about to delegate is broad but shallow →
   `../sharpen/SKILL.md`.
-- Long, unattended or multi-phase work a person reviews later →
-  `../show-me-your-work/SKILL.md`. Get the user's consent before its
-  cross-model review: it sends the run transcript to another vendor's model.
+- Working unattended, or long multi-phase work a person reviews later, before
+  the first change → `../show-me-your-work/SKILL.md`. Get the user's consent
+  before its cross-model review: it sends the run transcript to another
+  vendor's model.
 - A diagram is requested or clearly beats prose → `../diagram-design/SKILL.md`
   with [diagram styling](references/diagram-styling.md).
 - Opening, updating or watching a PR → [PR follow-through](references/pr-follow-through.md).
