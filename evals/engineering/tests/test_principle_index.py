@@ -31,8 +31,20 @@ class PrincipleIndexTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'no ## Principles'):
             self.check('## Triggers\n\n- x\n\n## Agents\n')
 
-    def test_current_skill_indexes_every_principle_it_links(self):
-        self.assertEqual(len(validator.principle_index(ROOT / 'skills/engineering/auto-drew/SKILL.md')), 24)
+    def test_index_and_lock_must_name_the_same_principles(self):
+        source = ROOT / 'skills/engineering'
+        validator.indexed_matches_lock(source)
+        with tempfile.TemporaryDirectory(dir=ROOT) as folder:
+            copy = Path(folder)
+            (copy / 'auto-drew').mkdir()
+            (copy / 'auto-drew-setup').mkdir()
+            text = (source / 'auto-drew/SKILL.md').read_text()
+            line = next(l for l in text.splitlines() if '../principle-attack-the-premise/' in l)
+            (copy / 'auto-drew/SKILL.md').write_text(text.replace(line + '\n', ''))
+            (copy / 'auto-drew-setup/upstreams.lock.json').write_text(
+                (source / 'auto-drew-setup/upstreams.lock.json').read_text())
+            with self.assertRaisesRegex(ValueError, r"not indexed \['principle-attack-the-premise'\]"):
+                validator.indexed_matches_lock(copy)
 
 
 if __name__ == '__main__':

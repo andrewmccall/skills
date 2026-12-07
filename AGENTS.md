@@ -48,8 +48,10 @@ by `npx skills`.
 `skills/engineering/` is the only authored engineering source.
 `plugins/engineering/skills/` is generated; regenerate with
 `bash scripts/package-engineering-plugin.sh`, then run
-`python3 scripts/validate-engineering.py`. Keep upstream capabilities unchanged; setup uses the skills CLI for the selected
-bundle and dependencies discovered from current upstream instructions.
+`python3 scripts/validate-engineering.py`. Keep upstream capabilities unchanged; setup installs, through a pinned skills CLI,
+the routed upstream skills and their declared needs at the commits recorded in
+`skills/engineering/auto-drew-setup/upstreams.lock.json`. Move that lock only with
+`setup.sh update`, reviewing its diff, then `update --accept`.
 `auto-drew-eval` owns the runtime eval scripts, rubric assets and reference guides;
 `evals/engineering/` contains repository tests and development dependencies.
 

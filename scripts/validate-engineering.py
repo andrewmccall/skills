@@ -32,6 +32,17 @@ def principle_index(skill):
     return set(indexed)
 
 
+def indexed_matches_lock(source):
+    """The principles auto-drew indexes are the ones the upstream lock pins. `setup.py update` refuses an
+    upstream principle the index does not route, so the lock holds every principle at its locked commit."""
+    indexed=principle_index(source/'auto-drew/SKILL.md')
+    lock=json.loads((source/'auto-drew-setup/upstreams.lock.json').read_text())
+    locked={name for entry in lock['sources'].values() for name in entry['skills'] if name.startswith('principle-')}
+    if indexed!=locked:
+        raise ValueError('auto-drew ## Principles differs from the locked principles: '
+                         f'not indexed {sorted(locked-indexed)}, not locked {sorted(indexed-locked)}')
+
+
 def validate():
     import yaml  # only the full validation needs PyYAML; the index check runs without it
     source=ROOT/'skills/engineering'
@@ -48,7 +59,7 @@ def validate():
     for path,limit in words.items():
         if len(path.read_text().split())>limit:
             raise ValueError(f'{path.relative_to(ROOT)} exceeds {limit} words')
-    principle_index(source/'auto-drew/SKILL.md')
+    indexed_matches_lock(source)
     if tree(source)!=tree(package/'skills'):
         raise ValueError('Generated engineering skills differ; regenerate the package')
     for base in [source,package/'skills']:

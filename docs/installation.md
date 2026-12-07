@@ -96,6 +96,5 @@ on the ChatGPT plan, workspace controls, role and product surface.
 ## Engineering collection
 
 Install `auto-drew`, `auto-drew-setup` and `auto-drew-eval`, then run setup in the target project to
-install the selected specialists and current support dependencies. See [Auto Drew installation](engineering.md)
-for normal specialist discovery, support references, conflict preservation and
-validation.
+install the routed specialists at their locked commits. See [Auto Drew installation](engineering.md)
+for the upstream lock, reviewing updates, conflict preservation and validation.
