@@ -403,8 +403,10 @@ class LockTests(unittest.TestCase):
         lock = json.loads(setup.LOCK.read_text())['sources']
         pinned = {name: entry for entry in lock.values() for name in entry['skills']}
         args = type('Args', (), {'source': None})()
-        self.assertLessEqual(setup.routes(args), pinned.keys())
-        self.assertNotIn('show-me-your-work', pinned)
+        routed = setup.routes(args)
+        self.assertLessEqual(routed, pinned.keys())
+        extras = {'create-verification-skill', 'maintain-verification-skill', 'handoff', 'sharpen', 'show-me-your-work'}
+        self.assertLessEqual(extras, routed)
         for source, entry in lock.items():
             self.assertRegex(source, r'^[\w.-]+/[\w.-]+$')
             self.assertRegex(entry['commit'], '^[0-9a-f]{40}$')
