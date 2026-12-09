@@ -1,0 +1,73 @@
+name: Upstream watch
+# Weekly: move auto-drew-setup's upstream lock to each third-party source's HEAD in one rolling PR whose
+# body reviews the move. Upstream content is data: the job clones it, runs none of it, and fences its text.
+on:
+  schedule:
+    - cron: '23 6 * * 1'  # Mondays 06:23 UTC
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: upstream-watch
+  cancel-in-progress: false
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write       # push the rolling branch
+      pull-requests: write  # open or update the rolling PR
+      actions: write        # dispatch the engineering checks on it: a GITHUB_TOKEN push starts no workflow
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRANCH: upstream-watch
+      LOCK: skills/engineering/auto-drew-setup/upstreams.lock.json
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r evals/engineering/requirements-dev.txt
+      - name: Continue the open rolling PR, else start from main
+        id: branch
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898283+github-actions[bot]@users.noreply.github.com'
+          pr=$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')
+          if [ -n "$pr" ]; then
+            # Keep commits pushed to the PR (a route fix); the lock and package are rewritten below anyway.
+            git switch -C "$BRANCH" "origin/$BRANCH"
+            git merge --no-edit -X ours origin/main
+          else
+            git switch -C "$BRANCH" origin/main
+          fi
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+          git show "origin/main:$LOCK" > "$RUNNER_TEMP/main.lock.json"
+      - name: Survey the upstreams against main's lock
+        id: watch
+        run: python scripts/upstream-watch.py --base "$RUNNER_TEMP/main.lock.json" --body "$RUNNER_TEMP/body.md"
+      - name: Push the lock and open or update the PR
+        if: steps.watch.outputs.moved == 'true'
+        env:
+          PR: ${{ steps.branch.outputs.pr }}
+          BLOCKED: ${{ steps.watch.outputs.blocked }}
+        run: |
+          bash scripts/package-engineering-plugin.sh
+          git add -- "$LOCK" plugins/engineering/skills
+          git diff --cached --quiet || git commit -q -m 'chore(auto-drew-setup): move upstream skills to their current HEADs'
+          title='chore(auto-drew-setup): review third-party skill updates'
+          [ "$BLOCKED" = true ] && title="$title (needs an auto-drew route change)"
+          if [ -n "$PR" ]; then
+            git push origin "$BRANCH"
+            gh pr edit "$PR" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          else
+            git push --force origin "$BRANCH"  # no open PR: the branch is a stale bot branch
+            if ! PR=$(gh pr create --base main --head "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md"); then
+              echo "Pushed $BRANCH but could not open the PR. Allow it under Settings, Actions, General:" \
+                   "'Allow GitHub Actions to create and approve pull requests'." >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+          fi
+          gh workflow run engineering.yml --ref "$BRANCH"
+          echo "Rolling PR: $PR (engineering checks dispatched on $BRANCH)." >> "$GITHUB_STEP_SUMMARY"

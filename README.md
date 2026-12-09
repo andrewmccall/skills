@@ -9,7 +9,7 @@ The skills use the open `SKILL.md` format and can be installed with the [`skills
 From the project where you want to use the skills:
 
 ```sh
-npx skills@latest add andrewmccall/skills
+npx skills@1.10.1 add andrewmccall/skills
 ```
 
 The installer lets you choose which skills to install and which agents should receive them. Include `setup-writing` when installing the writing collection, then invoke it once to add the writing profile to the project.
@@ -17,19 +17,19 @@ The installer lets you choose which skills to install and which agents should re
 Install globally instead:
 
 ```sh
-npx skills@latest add andrewmccall/skills --global
+npx skills@1.10.1 add andrewmccall/skills --global
 ```
 
 List the available skills without installing:
 
 ```sh
-npx skills@latest add andrewmccall/skills --list
+npx skills@1.10.1 add andrewmccall/skills --list
 ```
 
 Install selected writing skills non-interactively for Codex:
 
 ```sh
-npx skills@latest add andrewmccall/skills \
+npx skills@1.10.1 add andrewmccall/skills \
   --agent codex \
   --skill setup-writing \
   --skill writing-write \
@@ -40,12 +40,17 @@ npx skills@latest add andrewmccall/skills \
   --yes
 ```
 
-Add `--global` to that command for user-wide installation. The CLI manages each agent's destination and supports updates with `npx skills update`.
+Add `--global` to that command for user-wide installation. The CLI manages each agent's destination.
+
+The version after `skills@` pins the CLI, not these skills: it matches `CLI_VERSION` in
+`skills/engineering/auto-drew-setup/scripts/setup.py`. `andrewmccall/skills` itself is installed unpinned, so it
+tracks `main`. To update, rerun the same command; for the engineering collection, rerun both of its commands
+(the `add` and then `auto-drew-setup`, see [Auto Drew installation](docs/engineering.md)). There are no release tags.
 
 Until this repository is published at `github.com/andrewmccall/skills`, use the local checkout:
 
 ```sh
-npx skills@latest add /absolute/path/to/skills
+npx skills@1.10.1 add /absolute/path/to/skills
 ```
 
 See [Installation](docs/installation.md) for scopes, individual skills and local development.
@@ -76,7 +81,7 @@ while `skills/writing/` remains the only canonical source used by the `npx skill
 catalogue. Do not edit the packaged copy: GitHub Actions regenerates it whenever the
 canonical collection changes.
 Marketplace sync checks GitHub for updates daily; it does not update copies
-installed previously with `npx skills`. Use `npx skills update` in each
+installed previously with `npx skills`. Rerun the `npx skills@1.10.1 add` command in each
 CLI-installed project or global installation when you want those copies to receive
 repository changes.
 

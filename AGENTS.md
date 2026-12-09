@@ -51,7 +51,10 @@ by `npx skills`.
 `python3 scripts/validate-engineering.py`. Keep upstream capabilities unchanged; setup installs, through a pinned skills CLI,
 the routed upstream skills and their declared needs at the commits recorded in
 `skills/engineering/auto-drew-setup/upstreams.lock.json`. Move that lock only with
-`setup.sh update`, reviewing its diff, then `update --accept`.
+`setup.sh update`, reviewing its diff, then `update --accept`, or by merging the weekly
+Upstream watch PR (`.github/workflows/upstream-watch.yml`), which does the same. This
+repository's own skills are installed unpinned and track `main`; install lines pin only
+the CLI, to `CLI_VERSION` in `setup.py`.
 `auto-drew-eval` owns the runtime eval scripts, rubric assets and reference guides;
 `evals/engineering/` contains repository tests and development dependencies.
 

@@ -146,35 +146,55 @@ def listing(lines, everything, limit=20):
         print(f'    ... and {len(lines) - len(shown)} more (--patch lists them all)')
 
 
+def survey(lock, args, workdir):
+    """Clone each locked source at HEAD into workdir and reselect. Returns one report per source and what blocks
+    accepting them: upstream principles the auto-drew index does not route, and routed skills no source ships."""
+    previous = {name: source for source, entry in lock['sources'].items() for name in entry.get('skills', {})}
+    reports = {}
+    for i, (source, entry) in enumerate(lock['sources'].items()):
+        tree = clone(source, Path(workdir) / str(i))
+        reports[source] = {'tree': tree, 'old': entry.get('commit'), 'head': git('rev-parse', 'HEAD', cwd=tree).strip(),
+                           'catalog': inventory(tree), 'before': entry.get('skills', {})}
+    catalogs = {source: report['catalog'] for source, report in reports.items()}
+    known = set().union(*catalogs.values())
+    seeds = routes(args)
+    blocked = {'unindexed': sorted({n for n in known if n.startswith('principle-')} - seeds),
+               'missing': sorted(seeds - known)}
+    chosen, why = select(seeds & known, catalogs, previous)
+    for source, report in reports.items():
+        tree, before, skills = report['tree'], report['before'], {}
+        for name in sorted(n for n, s in chosen.items() if s == source):
+            path = catalogs[source][name].relative_to(tree).as_posix()
+            skills[name] = {'path': path, 'skillFolderHash': git('rev-parse', f'HEAD:{path}', cwd=tree).strip(),
+                            'computedHash': content_hash(catalogs[source][name])}
+        report.update(skills=skills, why={name: why[name] for name in skills},
+                      changed=sorted(n for n in skills.keys() & before.keys()
+                                     if skills[n]['computedHash'] != before[n].get('computedHash')),
+                      added=sorted(skills.keys() - before.keys()), removed=sorted(before.keys() - skills.keys()))
+        report['moved'] = bool(report['changed'] or report['added'] or report['removed']) or report['old'] != report['head']
+    return reports, blocked
+
+
+def accepted(lock, reports):
+    """The lock with each source moved to its surveyed HEAD and selection."""
+    rest = {key: value for key, value in lock.items() if key not in ('sources', 'blocked')}
+    return {**rest, 'sources': {source: {'commit': r['head'], 'skills': r['skills']} for source, r in reports.items()}}
+
+
 def review(args):
     """Fetch each upstream's HEAD, print what changed in the selected skills, and move the lock only with --accept."""
     lock = read_lock(args.lock)
-    previous = {name: source for source, entry in lock['sources'].items() for name in entry.get('skills', {})}
     with tempfile.TemporaryDirectory(prefix='auto-drew-review-') as temporary:
-        trees, heads, catalogs = {}, {}, {}
-        for i, source in enumerate(lock['sources']):
-            trees[source] = clone(source, Path(temporary) / str(i))
-            heads[source] = git('rev-parse', 'HEAD', cwd=trees[source]).strip()
-            catalogs[source] = inventory(trees[source])
-        seeds = routes(args)
-        unindexed = sorted({n for c in catalogs.values() for n in c if n.startswith('principle-')} - seeds)
-        if unindexed:
-            raise ValueError(f'Upstream principles missing from auto-drew\'s ## Principles index: {", ".join(unindexed)}. '
-                             'Add a line for each, then rerun update.')
-        chosen, why = select(seeds, catalogs, previous)
-        moved, sources = False, {}
-        for source, entry in lock['sources'].items():
-            tree, head, old = trees[source], heads[source], entry.get('commit')
-            skills = {}
-            for name in sorted(n for n, s in chosen.items() if s == source):
-                path = catalogs[source][name].relative_to(tree).as_posix()
-                skills[name] = {'path': path, 'skillFolderHash': git('rev-parse', f'HEAD:{path}', cwd=tree).strip(),
-                                'computedHash': content_hash(catalogs[source][name])}
-            sources[source] = {'commit': head, 'skills': skills}
-            before = entry.get('skills', {})
-            changed = sorted(n for n in skills.keys() & before.keys()
-                             if skills[n]['computedHash'] != before[n].get('computedHash'))
-            added, removed = sorted(skills.keys() - before.keys()), sorted(before.keys() - skills.keys())
+        reports, blocked = survey(lock, args, temporary)
+        problems = ([f'Upstream principles missing from auto-drew\'s ## Principles index: {", ".join(blocked["unindexed"])}. '
+                     'Add a line for each.'] if blocked['unindexed'] else []) + \
+                   ([f'Routed skills in no upstream source: {", ".join(blocked["missing"])}. '
+                     'Change or remove their routes.'] if blocked['missing'] else [])
+        if problems:
+            raise ValueError(' '.join(problems) + ' Then rerun update.')
+        for source, report in reports.items():
+            tree, head, old, before, skills = (report[k] for k in ('tree', 'head', 'old', 'before', 'skills'))
+            changed, added, removed = report['changed'], report['added'], report['removed']
             same = len(skills) - len(changed) - len(added)
             print(f'{source}: {(old or "unlocked")[:12]} -> {head[:12]}'
                   + ('' if changed or added or removed else ' (selected skills unchanged)'))
@@ -187,18 +207,16 @@ def review(args):
                     print(git('diff', old, head, '--', *paths, cwd=tree))
             for name in added:
                 files = git('ls-tree', '-r', '--name-only', head, '--', skills[name]['path'], cwd=tree).split()
-                print(f'  + {name} ({why[name]}): {len(files)} files')
+                print(f'  + {name} ({report["why"][name]}): {len(files)} files')
                 listing(files, args.patch)
             for name in removed:
                 print(f'  - {name}: no longer routed or needed')
             if same and (changed or added or removed):
                 print(f'  = {same} unchanged')
-            moved |= bool(changed or added or removed) or old != head
-    if not moved:
+    if not any(report['moved'] for report in reports.values()) and 'blocked' not in lock:
         print('Lock is current; nothing to accept.')
     elif args.accept:
-        lock['sources'] = sources
-        Path(args.lock).write_text(json.dumps(lock, indent=2) + '\n')
+        Path(args.lock).write_text(json.dumps(accepted(lock, reports), indent=2) + '\n')
         print(f'Lock moved: {args.lock}. Run install to apply it.')
     else:
         print('Lock unchanged and nothing installed. After review, rerun update with --accept to move the lock.')
@@ -347,10 +365,10 @@ def worker_agent(agent, global_scope, cwd, entry):
     if agent == 'claude-code':
         folder, name = (home / '.claude' if global_scope else cwd / '.claude') / 'agents', 'auto-drew-worker.md'
     elif agent == 'github-copilot':
-        base = Path(os.environ.get('COPILOT_HOME', home / '.copilot')) if global_scope else cwd / '.github'
+        base = Path(os.environ.get('COPILOT_HOME') or home / '.copilot') if global_scope else cwd / '.github'
         folder, name = base / 'agents', 'auto-drew-worker.agent.md'
     elif agent == 'codex':
-        base = Path(os.environ.get('CODEX_HOME', home / '.codex')) if global_scope else cwd / '.codex'
+        base = Path(os.environ.get('CODEX_HOME') or home / '.codex') if global_scope else cwd / '.codex'
         folder, name = base / 'agents', 'auto-drew-worker.toml'
     else:
         print(f'No worker agent definition for {agent}; the kickoff line in auto-drew still applies.')
@@ -376,6 +394,9 @@ def install(args):
     agents = args.agents or [host_agent()]
     global_scope, cwd = choose_scope(args)
     lock = read_lock(args.lock)
+    if 'blocked' in lock:
+        raise ValueError(f'{args.lock} is blocked until auto-drew routes change: {json.dumps(lock["blocked"])}. '
+                         'Change the routes, then rerun update --accept.')
     scope = ['--global'] if global_scope else []
     pinned = {name for entry in lock['sources'].values() for name in entry['skills']}
     unlocked = routes(args) - pinned

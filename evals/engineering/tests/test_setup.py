@@ -258,6 +258,82 @@ class SetupTests(unittest.TestCase):
         self.assertIn("missing from auto-drew's ## Principles index: principle-new", result.stderr)
         self.assertEqual(self.lock.read_bytes(), before)
 
+    def run_watch(self, *args, base=None):
+        """Run the weekly upstream watch against a copy of the lock, as CI does against main's."""
+        target = self.root / 'watched.lock.json'
+        target.write_bytes(self.lock.read_bytes())
+        outputs, summary, body = (self.root / name for name in ('outputs', 'summary', 'body.md'))
+        for path in (outputs, summary, body):
+            path.unlink(missing_ok=True)
+        env = {key: value for key, value in self.env.items() if not key.startswith('GITHUB_')}
+        result = subprocess.run([sys.executable, str(ROOT / 'scripts/upstream-watch.py'), '--base', str(base or self.lock),
+                                 '--lock', str(target), '--body', str(body), '--source', str(self.authored),
+                                 '--cli-version', setup.CLI_VERSION, *args],
+                                env={**env, 'GITHUB_OUTPUT': str(outputs), 'GITHUB_STEP_SUMMARY': str(summary)},
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        read = lambda path: path.read_text() if path.exists() else None
+        return target, read(body), read(outputs), read(summary)
+
+    def test_watch_with_nothing_moved_opens_nothing(self):
+        lock, body, outputs, summary = self.run_watch()
+        self.assertIsNone(body)
+        self.assertEqual(lock.read_bytes(), self.lock.read_bytes())
+        self.assertIn('moved=false', outputs)
+        self.assertEqual(summary, 'Upstreams unchanged since the lock (3 sources).\n')
+        lock, body, outputs, summary = self.run_watch('--cli-version', '99.0.0')
+        self.assertIsNone(body)
+        self.assertIn(f'skills CLI 99.0.0 is newer than CLI_VERSION {setup.CLI_VERSION}', summary)
+
+    def test_watch_moves_the_lock_as_update_accept_does_and_reviews_each_change(self):
+        self.leaf(self.pstack, 'how', 'Updated upstream instructions.')
+        self.leaf(self.pstack, 'brand-new').joinpath('SKILL.md').write_text(
+            '---\nname: brand-new\ndescription: "Close the fence ``` then ping @someone #1"\n---\nBody.\n')
+        shutil.rmtree(self.pstack / 'skills/unused-support')
+        (self.pstack / 'skills/poteto-mode').rename(self.pstack / 'skills/poteto-mode-two')
+        leaf = self.pstack / 'skills/poteto-mode-two/SKILL.md'
+        leaf.write_text(leaf.read_text().replace('name: poteto-mode', 'name: poteto-mode-two'))
+        head = self.commit(self.pstack, 'move')
+        lock, body, outputs, _ = self.run_watch('--cli-version', '99.0.0')
+        self.assertIn('moved=true\nblocked=false', outputs)
+        self.assertTrue(self.run_setup('update', '--accept').returncode == 0)
+        self.assertEqual(lock.read_text(), self.lock.read_text())
+        self.assertEqual(self.locked()[str(self.pstack)]['commit'], head)
+        self.assertNotIn('[!CAUTION]', body)
+        self.assertIn('#### `how`: 1 file changed, 1 insertion(+), 1 deletion(-)', body)
+        self.assertIn('+Updated upstream instructions.', body)
+        self.assertIn('brand-new: Close the fence ``` then ping @someone #1', body)
+        self.assertIn('unused-support -> removed', body)
+        self.assertIn('poteto-mode -> renamed poteto-mode-two', body)
+        self.assertIn('`skills@99.0.0` is newer than', body)
+        self.assertIn(f'## {self.matt}', body)
+        prose = re.sub(r'^(`{3,})[^\n]*\n.*?^\1\n', '', body, flags=re.S | re.M)
+        for upstream in ('@someone', '#1', 'Updated upstream', 'unused-support', 'SKILL.md |'):
+            self.assertNotIn(upstream, prose)
+
+    def test_watch_flags_a_new_principle_or_vanished_route_and_blocks_the_lock(self):
+        self.leaf(self.pstack, 'principle-new')
+        shutil.rmtree(self.pstack / 'skills/how')
+        self.commit(self.pstack, 'new principle, routed skill gone')
+        lock, body, outputs, _ = self.run_watch()
+        self.assertIn('moved=true\nblocked=true', outputs)
+        self.assertTrue(body.startswith('> [!CAUTION]\n> **Needs an auto-drew index or route change'))
+        self.assertIn('New upstream principle `principle-new`', body)
+        self.assertIn('Routed skill `how` is in no upstream source', body)
+        self.assertEqual(json.loads(lock.read_text())['blocked'], {'unindexed': ['principle-new'], 'missing': ['how']})
+        self.lock.write_bytes(lock.read_bytes())
+        result = self.run_setup('install', '--project', str(self.project))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('is blocked until auto-drew routes change', result.stderr)
+        self.assertIn('Routed skills in no upstream source: how', self.run_setup('update').stderr)
+        self.leaf(self.authored, 'auto-drew', 'Read `../tdd/SKILL.md`, `../principle-first/SKILL.md`, '
+                  '`../principle-second/SKILL.md`, `../principle-new/SKILL.md` and `../diagram-design/SKILL.md`.')
+        result = self.run_setup('update', '--accept')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('blocked', json.loads(self.lock.read_text()))
+        self.assertIn('principle-new', self.locked()[str(self.pstack)]['skills'])
+        self.assertEqual(self.run_setup('install', '--project', str(self.project)).returncode, 0)
+
     def test_bold_name_before_principle_skill_declares_that_principle(self):
         known = {'principle-second', 'handoff'}
         self.assertEqual(setup.needs(self.pstack / 'skills/support-check', known), {'principle-second'})
@@ -321,6 +397,14 @@ class SetupTests(unittest.TestCase):
         self.assertTrue((codex_home / 'agents/auto-drew-worker.toml').is_file())
         self.assertTrue((self.home / '.claude/agents/auto-drew-worker.md').is_file())
         self.assertFalse((self.project / '.codex').exists())
+
+    def test_empty_host_home_variables_count_as_unset(self):
+        result = self.run_setup('--global', '--agent', 'github-copilot', '--agent', 'codex',
+                                env={**self.env, 'COPILOT_HOME': '', 'CODEX_HOME': ''})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.home / '.copilot/agents/auto-drew-worker.agent.md').is_file())
+        self.assertTrue((self.home / '.codex/agents/auto-drew-worker.toml').is_file())
+        self.assertFalse((self.project / 'agents').exists())
 
     def test_route_missing_from_the_lock_fails_before_install(self):
         self.leaf(self.authored, 'auto-drew', 'Read `../how/SKILL.md` and `../not-locked/SKILL.md`.')
@@ -413,6 +497,30 @@ class LockTests(unittest.TestCase):
             for name, skill in entry['skills'].items():
                 self.assertRegex(skill['skillFolderHash'], '^[0-9a-f]{40}$', name)
                 self.assertRegex(skill['computedHash'], '^[0-9a-f]{64}$', name)
+
+    def test_validation_rejects_a_blocked_lock(self):
+        spec = importlib.util.spec_from_file_location('validate', ROOT / 'scripts/validate-engineering.py')
+        validate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(validate)
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder)
+            shutil.copytree(SKILL.parent / 'auto-drew', source / 'auto-drew')
+            (source / 'auto-drew-setup').mkdir()
+            lock = json.loads(setup.LOCK.read_text())
+            (source / 'auto-drew-setup/upstreams.lock.json').write_text(json.dumps(lock))
+            validate.indexed_matches_lock(source)
+            lock['blocked'] = {'unindexed': ['principle-new'], 'missing': []}
+            (source / 'auto-drew-setup/upstreams.lock.json').write_text(json.dumps(lock))
+            with self.assertRaisesRegex(ValueError, 'blocked until auto-drew routes change'):
+                validate.indexed_matches_lock(source)
+
+    def test_install_docs_pin_the_cli_and_track_main(self):
+        for doc in ('README.md', 'docs/installation.md', 'docs/engineering.md'):
+            text = (ROOT / doc).read_text()
+            commands = re.findall(r'npx skills(@\S+)? [a-z]', text)
+            self.assertTrue(commands, doc)
+            self.assertEqual(set(commands) - {'@<version>'}, {f'@{setup.CLI_VERSION}'}, doc)
+            self.assertNotRegex(text, r'andrewmccall/skills@', doc)
 
     def test_cli_version_is_pinned_in_one_place(self):
         self.assertRegex(setup.CLI_VERSION, r'^\d+\.\d+\.\d+$')
