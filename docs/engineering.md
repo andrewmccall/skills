@@ -3,11 +3,12 @@
 First install the entry skills through the skills CLI:
 
 ```sh
-npx skills@latest add andrewmccall/skills --agent claude-code codex github-copilot --skill auto-drew auto-drew-setup auto-drew-eval --yes
+npx skills@1.10.1 add andrewmccall/skills --agent claude-code codex github-copilot --skill auto-drew auto-drew-setup auto-drew-eval --yes
 ```
 
 Name only the agents you use. Each agent reads its own skill directory, so a skill
-installed for Codex alone is invisible to Claude Code.
+installed for Codex alone is invisible to Claude Code. `skills@1.10.1` pins the CLI to
+`CLI_VERSION` in `setup.py`; `andrewmccall/skills` is unpinned and tracks `main`.
 
 Then invoke `auto-drew-setup` by name (`/auto-drew-setup` in Claude Code and
 Copilot CLI, `$auto-drew-setup` in Codex); it is explicit-only. It asks whether to
@@ -60,7 +61,7 @@ place; review the CLI changelog before bumping it.
 The CLI's own `install --frozen-lockfile` restores only a project
 `skills-lock.json`, so it cannot pin a global install; setup verifies against its
 own lock in both scopes instead. A skill installed at a pinned commit records that
-commit as its ref, so `npx skills update` keeps it there.
+commit as its ref, so the CLI's `update` keeps it there.
 
 Selection starts from the `../<name>/SKILL.md` routes in `auto-drew` and
 `auto-drew-eval`. Auto Drew's `## Principles` index routes every pstack
@@ -96,9 +97,42 @@ next updated. To add a source, add `"owner/repo": {"commit": null, "skills": {}}
 to the lock and run `update`.
 
 `install` reports skills from the locked sources that the lock no longer selects
-and leaves them installed; `install --prune` removes them. Update the entry
-skills themselves with `npx skills update auto-drew auto-drew-setup auto-drew-eval`
-in the matching scope, then rerun `install`.
+and leaves them installed; `install --prune` removes them.
+
+To update everything, rerun the two install commands: the CLI `add` of the entry
+skills (they track `main`; this repository has no release tags) in the matching
+scope, then `auto-drew-setup`, which installs whatever lock `main` now carries.
+
+### Weekly upstream watch
+
+`.github/workflows/upstream-watch.yml` runs every Monday and on demand. It runs
+`scripts/upstream-watch.py`, which calls setup's own survey (the code behind
+`update`) against `main`'s lock. When no source moved it writes one line to the
+job summary and opens nothing. When any moved, it keeps one rolling PR on the
+`upstream-watch` branch, created or updated in place, carrying the `update
+--accept` lock change and the regenerated package. The PR body shows, per source,
+the old and new commits with a compare link; each locked skill that changed, with
+its files, line counts and a `SKILL.md` diff excerpt; skills added to or dropped
+from the lock; skills new upstream that the lock does not select, with their
+descriptions; skills removed or renamed upstream; and any skills CLI release
+newer than `CLI_VERSION`.
+
+A new upstream `principle-*`, or a routed skill no source ships any more (removed
+or renamed), still opens the PR. Its body starts with a caution naming the
+auto-drew index or route change needed, and its lock carries `"blocked"`, which
+validation rejects and `install` refuses, so the checks stay red until someone
+changes the routes on the branch and reruns `setup.sh update --accept` (which
+drops the marker) and the package script.
+
+Upstream content is data: the job clones the sources and runs none of their
+code, and upstream text (paths, diffs, descriptions) reaches the PR body only in
+code fences longer than any backtick run inside it. The job's token has
+`contents: write` (push the branch), `pull-requests: write` (the PR) and
+`actions: write`. A push or PR made with `GITHUB_TOKEN` starts no workflow, so
+the job dispatches `engineering.yml` on the branch with `workflow_dispatch`, the
+event that token may start, and the PR's checks are that run. Creating the PR
+needs the repository setting *Allow GitHub Actions to create and approve pull
+requests*.
 
 ## Hosts and agents
 
@@ -172,7 +206,7 @@ consumer app. See the [persona pool](../skills/engineering/qa/references/persona
 Install it independently through the skills CLI, using the agents you need:
 
 ```sh
-npx skills@latest add andrewmccall/skills --agent claude-code codex github-copilot --skill qa --yes
+npx skills@1.10.1 add andrewmccall/skills --agent claude-code codex github-copilot --skill qa --yes
 ```
 
 Add `--global` for all projects, or replace the source with the local checkout

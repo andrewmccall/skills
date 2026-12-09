@@ -37,6 +37,9 @@ def indexed_matches_lock(source):
     upstream principle the index does not route, so the lock holds every principle at its locked commit."""
     indexed=principle_index(source/'auto-drew/SKILL.md')
     lock=json.loads((source/'auto-drew-setup/upstreams.lock.json').read_text())
+    if lock.get('blocked'):
+        raise ValueError(f'upstreams.lock.json is blocked until auto-drew routes change: {json.dumps(lock["blocked"])}. '
+                         'Change the routes, then rerun setup.sh update --accept')
     locked={name for entry in lock['sources'].values() for name in entry['skills'] if name.startswith('principle-')}
     if indexed!=locked:
         raise ValueError('auto-drew ## Principles differs from the locked principles: '
