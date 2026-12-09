@@ -1,7 +1,7 @@
 {
   "sources": {
     "mattpocock/skills": {
-      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
+      "commit": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
       "skills": {
         "code-review": {
           "path": "skills/engineering/code-review",
@@ -20,8 +20,8 @@
         },
         "grilling": {
           "path": "skills/productivity/grilling",
-          "skillFolderHash": "cc8ff87b358cf0330007c7538574bc274154869a",
-          "computedHash": "2ec305e94fd9cc7fb73af2d068c70ab9afe7f9a90d5a0dfb982b00a8f8f350a3"
+          "skillFolderHash": "0c1baffd5df8c711b6cb2c68948d671fbfa745fb",
+          "computedHash": "d5a97de4772ce8bd340be2870235fe94a0c97ec19cfb33f1d9459d59a9dbbd40"
         },
         "handoff": {
           "path": "skills/productivity/handoff",
@@ -46,7 +46,7 @@
       }
     },
     "backnotprop/pstack": {
-      "commit": "bbbb41f4b3545c444bbe0ffb6d67b2129af06c76",
+      "commit": "e50509e965eba58aa59e04d09b065a942b79226d",
       "skills": {
         "architect": {
           "path": "skills/architect",
@@ -266,12 +266,12 @@
       }
     },
     "cathrynlavery/diagram-design": {
-      "commit": "bba73a8115d619bf7b48256b1bf81d5351f26463",
+      "commit": "c3865e1ff9fad11172e1fc3316ce6b30112c878e",
       "skills": {
         "diagram-design": {
           "path": "skills/diagram-design",
-          "skillFolderHash": "36ee45b878d33e2bc3b780ebfc1607aedef8ae6b",
-          "computedHash": "4dc966c13ec0e84cbfc4b931d9f110d1230a26aadb53e7448710e9f1fc670b0c"
+          "skillFolderHash": "dfcd6aac57ef69d565ff5dd725b22256b7d0cef7",
+          "computedHash": "b7fe97d87d67fbdf268abc47d3fa46fdf9228c4df8a13f2346f0116e11426240"
         }
       }
     }
