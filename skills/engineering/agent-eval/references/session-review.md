@@ -328,6 +328,19 @@ Use `--strict` for fully judged regression gates; unknown coverage/outcomes fail
 
 Read criterion pass rates by kind beside task success: proxies passing while
 intent or destination fail is the signature of work that merged but missed.
+`validate` warns when a rubric classifies its criteria and names no intent.
+
+Read the 95% interval beside task success too. With a handful of runs it is wide,
+and a difference that fits inside it is not a result. To score repeats of one
+case, number them with `attempt`; each is a run of its own. When a run broke for
+reasons outside the agent (the infrastructure, a timeout, the judge), set
+`unusable` to the reason instead of failing its criteria or dropping it: it stays
+in the report and enters no rate.
+
+The score records the suite's fingerprint, and `compare` refuses two reports
+scored against different suites. Its report warns when the sides differ in
+profile, isolation or models, lists the cases whose outcome moved, flags a
+baseline with no headroom and names the criteria every run passed.
 
 Keep failed/interrupted tasks as well as successful ones. Review representative
 ordinary work and notable friction; only difficult or successful tasks cannot

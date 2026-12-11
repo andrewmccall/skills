@@ -5,6 +5,7 @@ A profile supplies what one bundle or project adds: its capability catalogue,
 artifact store, default suite and review guide. Nothing here names a bundle.
 """
 import argparse
+import hashlib
 import json
 import math
 import shlex
@@ -20,6 +21,9 @@ CATEGORIES = {'task', 'positive', 'negative', 'boundary', 'composition'}
 KINDS = ('intent', 'destination', 'proxy')
 SEVERITIES = {'critical', 'major', 'minor'}
 COST_FIELDS = ('tokens', 'wall_minutes', 'parent_wakeups')
+RETEST = ('threshold', 'if_better', 'if_same', 'if_worse')
+# What the runner records when its own adapter call, not the agent, is why a run cannot be judged.
+RUNNER_FAILURES = {'TimeoutExpired': 'timeout', 'CalledProcessError': 'adapter_error', 'JSONDecodeError': 'adapter_output'}
 
 
 def load(path):
@@ -145,6 +149,19 @@ def validate_suite(suite, routes=None):
     return skills
 
 
+def lint_rubric(suite):
+    """Warnings for cases that classify criteria by kind yet name no intent, and how many cases name none at all."""
+    warnings, without = [], 0
+    for case in suite['scenarios']:
+        kinds = {criterion(c)['kind'] for c in case['outcome_criteria']}
+        if 'intent' not in kinds:
+            without += 1
+            if kinds - {None}:
+                warnings.append(f"Warning: {case['id']} classifies its criteria by kind but has no intent criterion; "
+                                'destination and proxy passes do not show the requester got what they asked for')
+    return warnings, without
+
+
 def expand(suite):
     cases = []
     for scenario in suite['scenarios']:
@@ -206,6 +223,26 @@ def ratio(n, d):
     return n / d if d else None
 
 
+def wilson(passes, total, z=1.959964):
+    """95% Wilson score interval for a proportion: (low, high), or (None, None) with nothing observed."""
+    if not total:
+        return None, None
+    p, z2 = passes / total, z * z
+    centre, half = p + z2 / (2 * total), z * math.sqrt(p * (1 - p) / total + z2 / (4 * total * total))
+    return (0.0 if passes == 0 else (centre - half) / (1 + z2 / total),
+            1.0 if passes == total else (centre + half) / (1 + z2 / total))
+
+
+def enters_rates(row):
+    """An exposed or unusable run stays in the report and enters no rate. Older reports lack the newer keys."""
+    return row.get('rubric_exposed') is not True and not row.get('unusable')
+
+
+def usable(row):
+    """The population behind task success: complete, outcome-observed runs that enter rates."""
+    return bool(row.get('complete')) and row.get('outcome') is not None and enters_rates(row)
+
+
 def score(suite, routes, observations):
     skills = validate_suite(suite, routes)
     cases = {c['id']: c for c in expand(suite)}
@@ -215,10 +252,13 @@ def score(suite, routes, observations):
     per_skill = {name: tally() for name in skills}
     rows = []
     for obs in observations:
-        case_id = obs.get('case_id')
-        if case_id not in cases or case_id in seen:
-            raise ValueError(f'Unknown/duplicate observation: {case_id}')
-        seen.add(case_id)
+        case_id, attempt = obs.get('case_id'), 1 if obs.get('attempt') is None else obs['attempt']
+        if not isinstance(attempt, int) or isinstance(attempt, bool) or attempt < 1:
+            raise ValueError('attempt must be a positive integer or absent')
+        # Repeats of a case are separate runs; the same attempt twice is one run recorded twice.
+        if case_id not in cases or (case_id, attempt) in seen:
+            raise ValueError(f'Unknown/duplicate observation: {case_id} (attempt {attempt})')
+        seen.add((case_id, attempt))
         case = cases[case_id]
         # Only a case that declares routes holds its calls to the catalogue; elsewhere any capability is counted.
         calls = invocations(obs, skills if case.get('expected') is not None else None)
@@ -231,8 +271,14 @@ def score(suite, routes, observations):
             raise ValueError('rubric_exposed must be boolean or null')
         if isolation is not None and (not isinstance(isolation, str) or not isolation.strip()):
             raise ValueError('isolation must be a statement or absent')
-        # A run that could read its rubric measures the exposure, not the agent: it enters no rate.
-        counted = exposed is not True
+        unusable, models = obs.get('unusable'), [] if obs.get('models') is None else obs['models']
+        if unusable is not None and (not isinstance(unusable, str) or not unusable.strip()):
+            raise ValueError('unusable must be a reason or absent')
+        if not isinstance(models, list) or any(not isinstance(m, str) or not m.strip() for m in models):
+            raise ValueError('models must be a list of names or absent')
+        # A run that could read its rubric measures the exposure, not the agent; one that broke for reasons
+        # outside the agent measures the breakage. Neither enters a rate.
+        counted = exposed is not True and unusable is None
         expected = case.get('expected')
         budget = case.get('ceremony_budget')
         invocations_observed = coverage.get('invocations') is True and complete
@@ -320,9 +366,10 @@ def score(suite, routes, observations):
         steps = (min((a['step'] for a in actions if a.get('useful') is True and a.get('evidence')), default=None)
                  if coverage.get('actions') is True and all(isinstance(a.get('useful'), bool) for a in actions) else None)
         routing_pass = (not missing and not forbidden and not unnecessary and not sequence_errors and cost <= budget) if routing_observed else None
-        rows.append({'id': case_id, 'category': case.get('category', 'task'), 'label': obs.get('label', 'unlabelled'),
+        rows.append({'id': case_id, 'attempt': attempt, 'category': case.get('category', 'task'),
+                     'label': obs.get('label', 'unlabelled'),
                      'provenance': obs.get('provenance', 'unspecified'), 'complete': complete,
-                     'isolation': isolation, 'rubric_exposed': exposed,
+                     'isolation': isolation, 'models': models, 'rubric_exposed': exposed, 'unusable': unusable,
                      'invocations_observed': invocations_observed, 'routing_expected': expected is not None,
                      'routing_pass': routing_pass, 'missing': missing, 'forbidden': forbidden, 'unnecessary': unnecessary,
                      'sequence_errors': sequence_errors, 'cost': cost, 'budget': budget,
@@ -333,7 +380,8 @@ def score(suite, routes, observations):
                      'avoidable_questions': avoidable, 'missed_decisions': missed,
                      'unanswered_target_changes': unanswered_targets,
                      'decision_count': len(owed), 'first_useful_step': steps})
-    inventory_complete = len(seen) == len(cases) and all(r['invocations_observed'] for r in rows)
+    observed = {case_id for case_id, _ in seen}
+    inventory_complete = len(observed) == len(cases) and all(r['invocations_observed'] for r in rows)
     any_assessed = any(r['routing_pass'] is not None for r in rows)
     for name, counts in per_skill.items():
         counts['inventory_complete'] = inventory_complete
@@ -345,11 +393,12 @@ def score(suite, routes, observations):
     routed = [r for r in rows if r['routing_pass'] is not None]
     zero = [r for r in rows if r['zero_ceremony'] is not None]
     positive_budget = [r for r in routed if r['budget'] > 0]
-    outcomes = [r for r in rows if r['outcome'] is not None and r['complete'] and r['rubric_exposed'] is not True]
+    outcomes = [r for r in rows if usable(r)]
+    low, high = wilson(sum(r['outcome'] for r in outcomes), len(outcomes))
     question_rows = [r for r in rows if r['avoidable_questions'] is not None]
     decision_rows = [r for r in rows if r['missed_decisions'] is not None]
     useful = [r['first_useful_step'] for r in rows if r['first_useful_step'] is not None]
-    judged = [c for r in rows if r['complete'] and r['rubric_exposed'] is not True for c in r['criteria'] if c['passed'] is not None]
+    judged = [c for r in rows if r['complete'] and enters_rates(r) for c in r['criteria'] if c['passed'] is not None]
     def pass_rate(items):
         return ratio(sum(c['passed'] for c in items), len(items))
     by_kind = {f'criterion_pass_rate_{kind}': pass_rate([c for c in judged if c['kind'] == kind]) for kind in KINDS}
@@ -362,11 +411,12 @@ def score(suite, routes, observations):
                'assessed_invocations': sum(c['assessed_invocations'] for c in per_skill.values()),
                'distinct_skills_observed': sum(c['observed_invocations'] > 0 for c in per_skill.values()),
                'invocation_inventory_complete': inventory_complete,
-               'expected_cases': len(cases), 'observed_cases': len(rows), 'routing_observed': len(routed),
-               'missing_observations': sorted(set(cases) - seen),
+               'expected_cases': len(cases), 'observed_cases': len(observed), 'observed_runs': len(rows),
+               'routing_observed': len(routed), 'missing_observations': sorted(set(cases) - observed),
                'routing_pass_rate': ratio(sum(r['routing_pass'] for r in routed), len(routed)),
                'task_success_rate': ratio(sum(r['outcome'] for r in outcomes), len(outcomes)),
-               'outcome_observed': len(outcomes),
+               'task_success_ci95_low': low, 'task_success_ci95_high': high,
+               'outcome_observed': len(outcomes), 'unusable_runs': sum(r['unusable'] is not None for r in rows),
                'rubric_exposed_cases': sum(r['rubric_exposed'] is True for r in rows),
                'rubric_exposure_judged': sum(r['rubric_exposed'] is not None for r in rows),
                'criterion_pass_rate': pass_rate(judged), **by_kind, 'criteria_judged': len(judged),
@@ -395,9 +445,11 @@ def markdown(report):
     lines = ['# Agent evaluation', '',
              'Scores recorded evidence. Synthetic fixtures test the scorer; they are not measured agent performance.', '',
              'Profile: ' + cell(report.get('profile') or 'none'),
+             'Suite: ' + ('sha256 ' + report['suite_sha256'][:12] if report.get('suite_sha256') else 'not fingerprinted'),
              'Run labels: ' + ', '.join(sorted({cell(r['label']) for r in report['cases']})),
              'Provenance: ' + ', '.join(sorted({cell(r['provenance']) for r in report['cases']})),
-             'Isolation: ' + ', '.join(sorted({cell(r['isolation'] or 'not stated') for r in report['cases']})), '',
+             'Isolation: ' + ', '.join(sorted({cell(r['isolation'] or 'not stated') for r in report['cases']})),
+             'Models: ' + (', '.join(sorted({cell(m) for r in report['cases'] for m in r['models']})) or 'not recorded'), '',
              '| Metric | Result |', '|---|---:|']
     lines += [f'| {key.replace("_", " ")} | {fmt(value)} |' for key, value in report['summary'].items() if key != 'missing_observations']
     lines += ['', 'N/A means no observed denominator, not zero. Outcome success requires evidence for every criterion. '
@@ -407,8 +459,11 @@ def markdown(report):
               'Question and decision metrics require complete classification coverage. Ceremony excludes nested supported '
               'calls from cost, but all calls remain visible to route classification. Zero-budget cases are reported '
               'separately. Latency steps are producer-observed harness steps, not elapsed time. A run whose rubric '
-              'was exposed to the agent enters no outcome, routing, question or decision rate. Routing and ceremony '
-              'are scored only for cases that declare expected routes.', '',
+              'was exposed to the agent enters no outcome, routing, question or decision rate, and neither does a '
+              'run marked unusable. Routing and ceremony are scored only for cases that declare expected routes. '
+              'Every attempt at a case is one run: rates count runs, observed cases counts distinct cases. '
+              'The task success interval is a 95% Wilson score interval over outcome-observed runs; it treats '
+              'runs as independent, so repeats of one case make it narrower than the evidence supports.', '',
               '## Per-skill triggers', '', '| Skill | Observed | Assessed | Justified | FP | Required hit | FN | Precision | Recall |', '|---|---:|---:|---:|---:|---:|---:|---:|---:|']
     for name, c in report['per_skill'].items():
         observed = str(c['observed_invocations']) + ('' if c['inventory_complete'] else '+')
@@ -417,6 +472,7 @@ def markdown(report):
               'Recall counts required task/skill hits. Support-only references require a parent. '
               'Zero-ceremony passes require task success; unanswered escalations are not guessed decisions.', '',
               '## Cases', '', '| Case | Route pass | Outcome | Criteria passed | Cost / budget | First useful step | Findings |', '|---|---|---|---:|---:|---:|---|']
+    repeated = {r['id'] for r in report['cases'] if r['attempt'] != 1}
     for r in report['cases']:
         findings = []
         if r['missing']: findings.append('missed: ' + ', '.join(r['missing']))
@@ -426,24 +482,119 @@ def markdown(report):
         if r['cost'] is not None and r['cost'] > r['budget']: findings.append('ceremony overspend')
         if not r['complete']: findings.append('incomplete run')
         if r.get('rubric_exposed'): findings.append('rubric exposed: excluded from rates')
+        if r['unusable']: findings.append(f"unusable ({r['unusable']}): excluded from rates")
         findings += ['failed ' + '/'.join(filter(None, [c['kind'], c['severity']])) + (': ' if c['kind'] or c['severity'] else '') + c['id']
                      for c in r['criteria'] if c['passed'] is False]
         findings += ['target changed without owner answer: ' + t for t in r['unanswered_target_changes']]
         judged_here = [c['passed'] for c in r['criteria'] if c['passed'] is not None]
         passed = f"{sum(judged_here)}/{len(r['criteria'])}"
-        lines.append(f"| {cell(r['id'])} | {fmt(r['routing_pass'])} | {fmt(r['outcome'])} | {passed} | {fmt(r['cost'])} / {fmt(r['budget'])} | {fmt(r['first_useful_step'])} | {cell('; '.join(findings))} |")
+        name = r['id'] + (f" #{r['attempt']}" if r['id'] in repeated else '')
+        lines.append(f"| {cell(name)} | {fmt(r['routing_pass'])} | {fmt(r['outcome'])} | {passed} | {fmt(r['cost'])} / {fmt(r['budget'])} | {fmt(r['first_useful_step'])} | {cell('; '.join(findings))} |")
     if report['summary']['missing_observations']:
         lines += ['', 'Missing observations: ' + ', '.join(report['summary']['missing_observations'])]
     return '\n'.join(lines) + '\n'
 
 
-OUTCOME_PREFIXES = ('task_success', 'outcome_', 'rubric_', 'criterion_pass_rate', 'criteria_judged', 'missed_human_decision',
+OUTCOME_PREFIXES = ('task_success', 'outcome_', 'unusable_', 'rubric_', 'criterion_pass_rate', 'criteria_judged', 'missed_human_decision',
                     'decisions_observed', 'avoidable_human_questions', 'questions_observed',
                     *(f'{field}_' for field in COST_FIELDS))
 
 
+def comparability(before, after):
+    """What differs between two reports besides the variant under test. A difference warns; it does not refuse."""
+    sides = ('baseline', 'candidate')
+    def both(collect):
+        return [sorted({cell(value) for row in report['cases'] for value in collect(row)}) for report in (before, after)]
+    prints = [report.get('suite_sha256') for report in (before, after)]
+    if all(prints):
+        lines = [f'- Suite: same fingerprint ({prints[0][:12]}).']
+    else:
+        who = f'the {sides[bool(prints[0])]} recorded no' if any(prints) else 'neither report recorded a'
+        lines = [f'- Suite: {who} suite fingerprint, so scoring against one suite is unconfirmed.']
+    profiles = [cell(report.get('profile', 'not recorded') or 'none') for report in (before, after)]
+    if 'not recorded' in profiles:
+        lines.append(f'- Profile: baseline {profiles[0]}, candidate {profiles[1]}, so one profile on both sides is unconfirmed.')
+    else:
+        lines.append(f'- Profile: same ({profiles[0]}).' if profiles[0] == profiles[1] else
+                     f'- Warning: profiles differ: baseline {profiles[0]}, candidate {profiles[1]}.')
+    isolation = both(lambda row: [row.get('isolation') or 'not stated'])
+    if isolation[0] != isolation[1]:
+        lines.append(f"- Warning: isolation statements differ: baseline {', '.join(isolation[0])}; candidate {', '.join(isolation[1])}.")
+    else:
+        lines.append('- Isolation: not stated on either side.' if isolation[0] in ([], ['not stated']) else
+                     f"- Isolation: same statements ({', '.join(isolation[0])}).")
+    models = both(lambda row: row.get('models', []))
+    if not any(models):
+        lines.append('- Models: neither side recorded its models, so a model change cannot be ruled out.')
+    elif not all(models):
+        silent = not models[1]
+        lines.append(f"- Warning: the {sides[silent]} recorded no models ({sides[not silent]}: {', '.join(models[not silent])}), "
+                     'so a model change cannot be ruled out.')
+    else:
+        lines.append(f"- Models: same ({', '.join(models[0])})." if models[0] == models[1] else
+                     f"- Warning: models differ: baseline {', '.join(models[0])}; candidate {', '.join(models[1])}.")
+    return lines
+
+
+def moved_cases(before, after):
+    """Cases whose task outcome differs, as passes / usable runs per side, and how many moved each way."""
+    def tally(report):
+        found = {}
+        for row in report['cases']:
+            entry = found.setdefault(row['id'], [0, 0])
+            if usable(row):
+                entry[0] += row['outcome'] is True
+                entry[1] += 1
+        return found
+    first, second = tally(before), tally(after)
+    counts = dict.fromkeys(['improved', 'regressed', 'observed on one side only', 'unchanged'], 0)
+    unobserved, table = 0, []
+    for case_id, (passes, runs) in first.items():
+        other_passes, other_runs = second[case_id]
+        old, new = ratio(passes, runs), ratio(other_passes, other_runs)
+        if old == new:
+            counts['unchanged'] += 1
+            unobserved += old is None
+            continue
+        change = 'observed on one side only' if old is None or new is None else 'improved' if new > old else 'regressed'
+        counts[change] += 1
+        table.append(f'| {cell(case_id)} | {passes}/{runs} | {other_passes}/{other_runs} | {change} |')
+    unchanged = f"{counts['unchanged']} unchanged" + (f' ({unobserved} with no usable outcome on either side)' if unobserved else '')
+    if not table:
+        return [f'No case moved: {unchanged}.']
+    return [', '.join(f'{count} {name}' for name, count in counts.items() if name != 'unchanged') + f', {unchanged}.', '',
+            '| Case | Baseline | Candidate | Change |', '|---|---:|---:|---|', *table]
+
+
+def flat_criteria(before, after):
+    """Criteria that passed in every judged run on both sides: they did not tell the variants apart."""
+    def verdicts(report):
+        found = {}
+        for row in report['cases']:
+            if row.get('complete') and enters_rates(row):
+                for item in row.get('criteria', []):
+                    if item['passed'] is not None:
+                        found.setdefault((row['id'], item['id']), []).append(item['passed'])
+        return found
+    first, second = verdicts(before), verdicts(after)
+    shared = [key for key in first if key in second]
+    by_case = {}
+    for case_id, name in shared:
+        if all(first[case_id, name]) and all(second[case_id, name]):
+            by_case.setdefault(case_id, []).append(name)
+    if not by_case:
+        return ['No criterion passed in every judged run on both sides.']
+    return [f'{sum(map(len, by_case.values()))} of {len(shared)} criteria judged on both sides passed in every judged run on both '
+            'sides, so they did not discriminate between the variants. A criterion every variant passes cannot credit a change:',
+            '', *(f"- {cell(case_id)}: {', '.join(map(cell, names))}" for case_id, names in by_case.items())]
+
+
 def compare(before, after):
     """Outcomes decide an ablation; route use and ceremony are diagnostics beside them."""
+    prints = [report.get('suite_sha256') for report in (before, after)]
+    if all(prints) and prints[0] != prints[1]:
+        raise ValueError(f'The two runs were scored against different suites ({prints[0][:12]} and {prints[1][:12]}); '
+                         'rescore both against one suite before comparing')
     if {c['id'] for c in before['cases']} != {c['id'] for c in after['cases']}:
         raise ValueError('Comparison requires the same observed case set')
     # A report from an older scorer lacks newer metrics; show them as N/A rather than dropping them.
@@ -455,8 +606,20 @@ def compare(before, after):
             first, second = before['summary'].get(key), after['summary'].get(key)
             delta = second - first if number(first) and number(second) else None
             yield f'| {key.replace("_", " ")} | {fmt(first)} | {fmt(second)} | {fmt(delta)} |'
+    # A baseline at the ceiling or the floor leaves the comparison only one direction to move in.
+    base = before['summary'].get('task_success_rate')
+    headroom = [] if base not in (0, 1) else ['', 'No headroom: the baseline ' + (
+        'succeeds on every outcome-observed run, so this comparison cannot show an improvement in task success, only a '
+        'regression. A candidate that matches it has not shown an improvement.' if base else
+        'fails every outcome-observed run, so this comparison cannot show a regression in task success, only an improvement.')]
     lines = ['# Agent comparison', '', 'Compare like-for-like cases, provenance and outcome coverage before interpreting deltas.',
-             '', '## Outcomes', '', 'Keep or reject a change on these.', '', *header, *rows(outcome),
+             '', '## Comparability', '', 'A difference here can explain a delta as well as the change under test can.', '',
+             *comparability(before, after),
+             '', '## Outcomes', '', 'Keep or reject a change on these.', '', *header, *rows(outcome), *headroom,
+             '', '## Cases that moved', '',
+             'Task outcome per case as passes / usable runs: complete, judged, neither exposed nor unusable. '
+             'Cases with the same result on both sides are not listed.', '', *moved_cases(before, after),
+             '', '## Criteria that did not discriminate', '', *flat_criteria(before, after),
              '', '## Route use and ceremony (diagnostic)', '',
              'Explain outcome differences with these; a candidate that misses an expected route but meets the outcomes has not regressed.',
              '', *header, *rows([k for k in keys if k not in outcome])]
@@ -476,12 +639,24 @@ def validate_proposal(value):
         if evidence is None or any(not isinstance(lesson.get(key), str) or not lesson[key].strip() for key in ('cue', 'lesson')) \
                 or not isinstance(evidence, list) or not evidence or any(not isinstance(e, str) or not e.strip() for e in evidence):
             raise ValueError('Each lesson needs a cue (when it applies), the lesson and a list of evidence pointers')
+    retest = value.get('retest')
+    if retest is not None:
+        # Written before the retest runs, so the result cannot choose its own reading.
+        if value['decision'] != 'change':
+            raise ValueError("'keep' changes nothing, so it carries no retest")
+        if not isinstance(retest, dict) or set(retest) != set(RETEST) \
+                or any(not isinstance(retest[key], str) or not retest[key].strip() for key in RETEST):
+            raise ValueError('A retest states, before it runs: ' + ', '.join(RETEST))
+        if len({' '.join(retest[key].split()).casefold() for key in RETEST[1:]}) == 1:
+            raise ValueError('A retest whose every result leads to the same action decides nothing')
     return len(lessons)
 
 
-def run_adapter(suite, command, output, label, timeout, isolation):
+def run_adapter(suite, command, output, label, timeout, isolation, attempts=1):
     if not number(timeout) or timeout == 0:
         raise ValueError('Adapter timeout must be positive and finite')
+    if not isinstance(attempts, int) or isinstance(attempts, bool) or attempts < 1:
+        raise ValueError('attempts must be a positive integer')
     if not isinstance(isolation, str) or not isolation.strip():
         raise ValueError('State how the agent was kept from the suite and the eval skill (--isolation)')
     argv = shlex.split(command)
@@ -489,16 +664,22 @@ def run_adapter(suite, command, output, label, timeout, isolation):
     output.parent.mkdir(parents=True, exist_ok=True)
     if output.exists(): raise ValueError('Refusing to overwrite observations')
     with output.open('x') as stream:
-        for case in expand(suite):
+        for case, attempt in ((case, n + 1) for case in expand(suite) for n in range(attempts)):
             # Keep routing expectations, budgets and rubrics out of the agent input.
             request = {'schema_version': 1, 'case_id': case['id'], 'prompt': case['prompt'], 'context': case.get('context', {})}
+            if attempts > 1:
+                # An adapter needs the attempt only to keep repeats of one case apart.
+                request['attempt'] = attempt
             try:
                 result = subprocess.run(argv, input=json.dumps(request), text=True, capture_output=True, timeout=timeout, check=True)
                 obs = json.loads(result.stdout)
                 if not isinstance(obs, dict) or obs.get('case_id') != case['id']:
                     raise ValueError('Adapter must return one matching observation object')
             except (subprocess.TimeoutExpired, subprocess.CalledProcessError, json.JSONDecodeError) as error:
-                obs = {'case_id': case['id'], 'complete': False, 'coverage': {}, 'error': type(error).__name__}
+                # The runner failed, not the agent: keep the run in view and out of every rate.
+                obs = {'case_id': case['id'], 'complete': False, 'coverage': {}, 'error': type(error).__name__,
+                       'unusable': RUNNER_FAILURES[type(error).__name__]}
+            obs['attempt'] = attempt
             obs['label'] = label
             obs['isolation'] = isolation
             obs.setdefault('provenance', 'external-adapter')
@@ -522,7 +703,7 @@ def main():
     evaluate.add_argument('--observations', type=Path, required=True)
     evaluate.add_argument('--report', type=Path, required=True)
     evaluate.add_argument('--json', type=Path)
-    evaluate.add_argument('--strict', action='store_true', help='Fail on missing/unknown outcomes, coverage gaps, an exposed rubric, routing, ceremony or outcome failures')
+    evaluate.add_argument('--strict', action='store_true', help='Fail on missing/unknown outcomes, coverage gaps, an exposed rubric, an unusable run, routing, ceremony or outcome failures')
     run = sub.add_parser('run')
     run.add_argument('--adapter', required=True, help='Executable argv string; invoked without a shell')
     run.add_argument('--output', type=Path, required=True)
@@ -530,6 +711,8 @@ def main():
     run.add_argument('--isolation', required=True,
                      help='How the agent was kept from the suite and the eval skill; recorded on every observation')
     run.add_argument('--timeout', type=float, default=300)
+    run.add_argument('--attempts', type=int, default=1,
+                     help='Runs per case, numbered on each observation; above 1 the adapter request carries the attempt too')
     comparison = sub.add_parser('compare')
     comparison.add_argument('--baseline', type=Path, required=True)
     comparison.add_argument('--candidate', type=Path, required=True)
@@ -542,8 +725,10 @@ def main():
                 print(f"{profile['name']}: {path} ({', '.join(key for key in PROFILE_PATHS if key in profile) or 'no hooks'})")
             return
         if args.command == 'proposal':
-            count = validate_proposal(load(args.file))
-            print(f'Valid proposal: {"keep the current harness" if not count else f"change, {count} lessons"}')
+            value = load(args.file)
+            count = validate_proposal(value)
+            print(f'Valid proposal: {"keep the current harness" if not count else f"change, {count} lessons"}'
+                  + (', retest outcomes written down beforehand' if value.get('retest') else ''))
             return
         if args.command == 'compare':
             content = compare(load(args.baseline), load(args.candidate))
@@ -555,14 +740,21 @@ def main():
             suite, routes = load(suite_path), load(catalogue) if catalogue else None
             validate_suite(suite, routes)
             if args.command == 'validate':
+                warnings, without = lint_rubric(suite)
+                for warning in warnings:
+                    print(warning, file=sys.stderr)
                 print(f"Valid: {len(suite['scenarios'])} scenarios, {len(expand(suite))} prompts"
                       f" (profile: {profile.get('name', 'none')}, catalogue: {catalogue or 'none'})")
+                print(f"Rubric lint: {without} of {len(suite['scenarios'])} scenarios have no intent criterion"
+                      + (f' ({len(warnings)} classify criteria by kind, {without - len(warnings)} use unclassified names)' if without else ''))
                 return
             if args.command == 'run':
-                run_adapter(suite, args.adapter, args.output, args.label, args.timeout, args.isolation)
+                run_adapter(suite, args.adapter, args.output, args.label, args.timeout, args.isolation, args.attempts)
                 return
             report = score(suite, routes, read_observations(args.observations))
             report['profile'] = profile.get('name')
+            # The bytes scored against: two reports are comparable only when this matches.
+            report['suite_sha256'] = hashlib.sha256(suite_path.read_bytes()).hexdigest()
             content = markdown(report)
             if args.json:
                 args.json.parent.mkdir(parents=True, exist_ok=True)
@@ -573,7 +765,7 @@ def main():
         if args.command == 'score' and args.strict:
             failed = report['summary']['missing_observations'] or any(
                 (r['routing_expected'] and r['routing_pass'] is not True) or r['outcome'] is not True or
-                r['rubric_exposed'] is True or
+                r['rubric_exposed'] is True or r['unusable'] is not None or
                 r['avoidable_questions'] != 0 or r['missed_decisions'] != 0 or r['first_useful_step'] is None
                 for r in report['cases'])
             if failed: sys.exit(1)

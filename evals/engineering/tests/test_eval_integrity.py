@@ -123,6 +123,38 @@ class ProposalTests(unittest.TestCase):
             with self.assertRaises(ValueError, msg=proposal):
                 evaluate.validate_proposal(proposal)
 
+    RETEST = {'threshold': 'Task success up on the paired cases with no intent criterion lost',
+              'if_better': 'Keep the change', 'if_same': 'Revert it', 'if_worse': 'Revert it and record the regression case'}
+
+    def test_a_change_can_state_its_retest_outcomes_beforehand(self):
+        change = {'schema_version': 1, 'decision': 'change', 'reason': 'Recurs in 3 of 7', 'lessons': [self.LESSON]}
+        self.assertEqual(evaluate.validate_proposal({**change, 'retest': self.RETEST}), 1)
+        self.assertEqual(evaluate.validate_proposal({**change, 'retest': {**self.RETEST, 'if_worse': 'Revert it'}}), 1)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'proposal.json'
+            path.write_text(json.dumps({**change, 'retest': self.RETEST}))
+            result = subprocess.run([sys.executable, str(BASE / 'evaluate.py'), 'proposal', '--file', str(path)],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('retest', result.stdout)
+            path.write_text(json.dumps(change))
+            plain = subprocess.run([sys.executable, str(BASE / 'evaluate.py'), 'proposal', '--file', str(path)],
+                                   capture_output=True, text=True)
+            self.assertNotIn('retest', plain.stdout)
+
+    def test_a_retest_that_decides_nothing_or_lacks_a_part_is_refused(self):
+        change = {'schema_version': 1, 'decision': 'change', 'reason': 'Recurs in 3 of 7', 'lessons': [self.LESSON]}
+        same = dict(self.RETEST, if_better='Keep the change', if_same='keep the  change', if_worse=' Keep the change ')
+        with self.assertRaisesRegex(ValueError, 'decides nothing'):
+            evaluate.validate_proposal({**change, 'retest': same})
+        missing = {key: value for key, value in self.RETEST.items() if key != 'if_same'}
+        for retest in [missing, {**self.RETEST, 'threshold': ' '}, {**self.RETEST, 'if_worse': None},
+                       {**self.RETEST, 'if_unclear': 'Run it again'}, 'rerun the suite', []]:
+            with self.assertRaisesRegex(ValueError, 'retest', msg=retest):
+                evaluate.validate_proposal({**change, 'retest': retest})
+        with self.assertRaisesRegex(ValueError, 'no retest'):
+            evaluate.validate_proposal({'schema_version': 1, 'decision': 'keep', 'reason': 'Did not recur.', 'retest': self.RETEST})
+
 
 class BlindTests(unittest.TestCase):
     def runs(self, root, labels=('baseline', 'candidate', 'third')):
