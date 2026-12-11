@@ -175,13 +175,15 @@ Source paths, SHA-256 hashes and line references connect the packet to captured
 bytes. `evidence.json` also records `suite_sha256`, the hash of the suite file the
 case came from, so a later reader can show the rubric did not change between
 compared runs, and `models`, the sorted distinct model names the sources carry (on
-Claude Code assistant records and Codex rollout turn context; `exec` streams name
-none). `models` is what the records say, not a verified identity, and an empty
-list means unrecorded. Explicit `--todo` files are current at extraction time. `--history` copies carry
+Claude Code assistant records, Codex rollout turn context and Copilot CLI session
+start, assistant message and model-change records; `exec` streams name none).
+`models` is what the records say, not a verified identity, and an empty list
+means unrecorded. `observation.json` starts with the same list in `models`, or
+null when the records name none. Explicit `--todo` files are current at extraction time. `--history` copies carry
 their original checkpoint times; neither recovers unrecorded intermediate state.
 Extract after a session stops writing, or retain a stable copy.
 
-Three formats are explicit:
+Four formats are explicit:
 
 - `rollout`: the local Codex saved-session shape inspected for this implementation:
   metadata and public `response_item` messages/tool calls. Duplicate `event_msg`
@@ -202,14 +204,41 @@ Three formats are explicit:
   compatibility reader for the shape inspected in November and December 2026
   (Claude Code 2.1), not a stable host interface.
 
-Copilot CLI sessions have no reader. Judge such a run from its captured output
-and workspace, and leave the coverage that needs a transcript false.
+- `copilot`: a Copilot CLI session event log,
+  `<COPILOT_HOME>/session-state/<session-id>/events.jsonl` (`COPILOT_HOME` defaults
+  to `~/.copilot`), or the same records as `copilot -p --output-format json` prints
+  them. The reader keeps user prompts (`content`, never `transformedContent`),
+  assistant text, tool requests and tool results (`result.content`, `success` and
+  an error message). It skips the system prompt (`system.message`), injected
+  instructions (`instruction.update`), reasoning, records flagged `ephemeral`, and
+  turn and usage bookkeeping. A tool call appears in the assistant message and
+  again as `tool.execution_start`; the repeat is dropped as a duplicate. The
+  session identity is the `sessionId` of `session.start`. Any other record type is
+  reported as a warning. This is a compatibility reader, not a stable host
+  interface, and three kinds of evidence stand behind it:
+  - **Documented by GitHub.** The log location and `COPILOT_HOME` (`copilot help
+    config`, `copilot help environment`); `--session-id` and `--output-format json`
+    (`copilot --help` and the github/copilot-cli changelog); the record types and
+    fields (the `session-events.schema.json` the CLI package ships).
+  - **Observed in files the CLI wrote.** Copilot CLI 1.0.125, December 2026, in
+    its documented offline mode against a stand-in model endpoint; no run with a
+    hosted model. Seen: `session.start`, `user.message`, `assistant.message` with
+    `toolRequests`, `tool.execution_start` and `tool.execution_complete` for one
+    read-only tool, and the skipped system prompt, injected instruction, usage and
+    shutdown records. The event log and the JSON output gave the same public events.
+  - **Schema only, not observed.** `skill.invoked`, kept as name, path and trigger
+    and never its content: expect a skill application to appear as one.
+    `subagent.started`, `subagent.completed` and `subagent.failed`, kept as tool
+    call id and agent name. Sub-agent records, marked `sidechain` from their
+    `agentId`. `session.error` and `abort`. User messages with a `source`: one from
+    `skill-…` is a hidden skill injection and is dropped, others keep the source.
+    Compaction and replay-checkpoint records, reported as warnings.
 
 Reasoning/thinking and system, developer and injected messages are excluded.
 Detected unsupported records, non-text attachments, sidechains and compaction are
 reported; inspect gaps against original sources. OpenAI documents that
 [session transcript formats may change](https://learn.chatgpt.com/docs/hooks);
-treat Claude Code's transcript format the same way.
+treat Claude Code's and Copilot CLI's formats the same way.
 Tool inputs/results can still contain sensitive data. Packets stay private by
 default and are not automatically redacted; review before sharing.
 
@@ -422,6 +451,10 @@ first-parent target commit, the fixes in the window that rewrote at least
 and stay out of the share. Planned tuning and later slices also rewrite lines:
 judge each hit before failing a criterion. Add later user complaints from saved
 sessions and whether the change reached its destination.
+
+The repository may carry Git configuration the reviewed agent wrote, so every git
+call here turns off the settings that would run a program it names: the
+file-system monitor, hooks, signature display, external diff and text conversion.
 
 ## Calibrate before trusting a rubric
 

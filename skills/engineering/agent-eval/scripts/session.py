@@ -11,7 +11,7 @@ from pathlib import Path
 
 from evaluate import DEFAULT_STORE, criterion, expand, load, load_profile
 
-FORMATS = {'rollout', 'exec', 'claude'}
+FORMATS = {'rollout', 'exec', 'claude', 'copilot'}
 
 
 def project_identity(project):
@@ -122,6 +122,80 @@ def claude_events(row, warnings):
     return [{**event, **sidechain} for event in events]
 
 
+# Copilot CLI records that are harness state, usage accounting, the system prompt, injected
+# context or reasoning: not public conversation. Unlisted record types are reported as gaps.
+COPILOT_METADATA = {
+    'assistant.reasoning', 'assistant.turn_end', 'assistant.turn_start', 'instruction.update', 'result',
+    'session.context_changed', 'session.shutdown', 'session.tool_baseline', 'session.usage_checkpoint',
+    'session.usage_record', 'system.message',
+}
+COPILOT_MODELS = {'session.start', 'session.resume', 'session.model_change', 'assistant.message'}
+
+
+def copilot_events(row, warnings, models):
+    """Public events from one Copilot CLI session record, from its event log or its JSON output."""
+    kind, data = row.get('type'), row.get('data')
+    # The JSON output also carries transient records, flagged `ephemeral`; the event log never holds them.
+    if row.get('ephemeral') is True or kind in COPILOT_METADATA:
+        return []
+    if not isinstance(data, dict):
+        raise ValueError('data is not an object')
+    if kind in COPILOT_MODELS:
+        models.update(data[key] for key in ('selectedModel', 'model', 'newModel') if isinstance(data.get(key), str) and data[key])
+    if row.get('checkpoint') is True:
+        warnings.add('Replay checkpoint records are included; they may repeat earlier history.')
+    sidechain = {'sidechain': True, 'agent_id': row['agentId']} if isinstance(row.get('agentId'), str) and row['agentId'] else {}
+    if sidechain:
+        warnings.add('Sidechain (subagent) records are included and marked; review them as child work, not main-thread actions.')
+
+    def named(source, fields):
+        return {new: source[old] for old, new in fields.items() if isinstance(source.get(old), str) and source[old]}
+    events = []
+    if kind == 'session.start':
+        context = data['context'] if isinstance(data.get('context'), dict) else {}
+        events.append({'kind': 'session_meta', **named(data, {'sessionId': 'id', 'copilotVersion': 'cli_version', 'selectedModel': 'model'}),
+                       **named(context, {'cwd': 'cwd', 'branch': 'git_branch'})})
+    elif kind == 'user.message':
+        if not isinstance(data.get('content'), str):
+            raise ValueError('user message content is not a string')
+        source = data.get('source')
+        if isinstance(source, str) and source.startswith('skill-'):
+            return []  # a hidden skill injection in the user role; the invocation is the skill.invoked record
+        # `content` is what the user saw; `transformedContent` adds injected context and is never read.
+        events.append({'kind': 'message', 'role': 'user', 'text': data['content'], **named(data, {'source': 'source'})})
+    elif kind == 'assistant.message':
+        content, requests = data.get('content'), data.get('toolRequests', [])
+        if not isinstance(content, str) or not isinstance(requests, list) or any(not isinstance(r, dict) for r in requests):
+            raise ValueError('assistant message content or tool requests have the wrong shape')
+        if content:
+            events.append({'kind': 'message', 'role': 'assistant', 'text': content})
+        events += [{'kind': 'tool_use', **{new: r[old] for old, new in [('toolCallId', 'id'), ('name', 'name'), ('arguments', 'input')] if old in r}}
+                   for r in requests]
+    elif kind == 'tool.execution_start':
+        # Repeats the request in the assistant message; an identical event is dropped as a duplicate below.
+        events.append({'kind': 'tool_use', **{new: data[old] for old, new in [('toolCallId', 'id'), ('toolName', 'name'), ('arguments', 'input')] if old in data}})
+    elif kind == 'tool.execution_complete':
+        result, error = (data[key] if isinstance(data.get(key), dict) else {} for key in ('result', 'error'))
+        if result.get('contents') or result.get('binaryResultsForLlm'):
+            warnings.add('Non-text tool result content was omitted; inspect original attachments if needed.')
+        events.append({'kind': 'tool_result', 'call_id': data.get('toolCallId'), 'output': result.get('content'),
+                       **({'is_error': not data['success']} if isinstance(data.get('success'), bool) else {}),
+                       **named(error, {'message': 'error'})})
+    elif kind == 'skill.invoked':
+        events.append({'kind': kind, **named(data, {'name': 'name', 'path': 'path', 'trigger': 'trigger'})})  # never its content
+    elif kind in {'subagent.started', 'subagent.completed', 'subagent.failed'}:
+        events.append({'kind': kind, **named(data, {'toolCallId': 'call_id', 'agentName': 'name'})})
+    elif kind == 'session.error':
+        events.append({'kind': kind, **named(data, {'errorType': 'error_type', 'message': 'message'})})
+    elif kind == 'abort':
+        events.append({'kind': kind, **named(data, {'reason': 'reason'})})
+    elif isinstance(kind, str) and kind.startswith('session.compaction'):
+        warnings.add('Compaction occurred; do not assume complete history from a summary.')
+    elif kind not in COPILOT_MODELS:
+        warnings.add(f'Unsupported copilot record: {kind}')
+    return [{**event, **sidechain} for event in events]
+
+
 def extract(path, format):
     data = path.read_bytes()
     events, skipped, warnings, seen, models = [], collections.Counter(), set(), set(), set()
@@ -150,14 +224,16 @@ def extract(path, format):
                 for name, value in fields.items():
                     if isinstance(value, str) and value and name not in meta:
                         meta[name] = value
+        if format in {'claude', 'copilot'}:
             try:
-                produced = claude_events(row, warnings)
+                produced = claude_events(row, warnings) if format == 'claude' else copilot_events(row, warnings, models)
             except ValueError as error:
                 raise ValueError(f'{path}:{line}: {error}') from error
             if not produced:
                 skipped[str(kind)] += 1
             for event in produced:
-                identity = event.get('id') if event['kind'] == 'tool_use' else event.get('call_id') or row.get('uuid')
+                identity = event.get('id') if event['kind'] == 'tool_use' else \
+                    event.get('call_id') or row.get('uuid' if format == 'claude' else 'id')
                 key = (event['kind'], identity, json.dumps(event, sort_keys=True))
                 if identity and key in seen:
                     skipped['duplicate'] += 1
@@ -380,7 +456,8 @@ def prepare(paths, format, case, label, todos=(), history=None, suite_path=None)
     if total:
         gaps.append(f'{total} rubric marker(s) appear in the session: review rubric_exposure before judging outcomes')
     packet['gaps'] = gaps
-    observation = {'case_id': case['id'], 'label': label, 'rubric_exposed': None,
+    # `models` repeats what the records name, null when they name none; it is not a judgement.
+    observation = {'case_id': case['id'], 'label': label, 'models': packet['models'] or None, 'rubric_exposed': None,
                    'provenance': 'session-review:' + ','.join(s['path'] for s in sources),
                    'complete': False,
                    'coverage': {k: False for k in ['invocations', 'actions', 'questions', 'decisions']},

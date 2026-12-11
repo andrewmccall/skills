@@ -76,9 +76,9 @@ is missed.
 ## Observe a run
 
 A harness adapter consumes one JSON object on stdin, with only `schema_version`,
-`case_id`, `prompt` and optional repository `context`; no route expectations,
-budgets, category labels or outcome rubric are passed to the agent. The adapter
-returns one observation JSON object on stdout. It owns isolated fixtures, the
+`case_id`, `prompt`, optional repository `context` and, when cases are repeated,
+`attempt`; no route expectations, budgets, category labels or outcome rubric are
+passed to the agent. The adapter returns one observation JSON object on stdout. It owns isolated fixtures, the
 chosen model/agent invocation and recording the session. For implementation
 tasks, supply a real disposable repository fixture; a natural-language prompt
 alone is not an executable application.
@@ -90,10 +90,15 @@ python3 scripts/evaluate.py --suite /path/to/suite.json run \
   --output <store>/benchmark/runs/candidate.jsonl
 ```
 
-The runner never uses a shell for the adapter command. Failed executions and
-per-case timeouts remain incomplete observations; raw model output/stderr is not
-copied into reports. It refuses to overwrite an existing run. Agent/model costs
-and execution permissions are those of the external adapter.
+The runner never uses a shell for the adapter command. `--attempts N` runs every
+case N times and numbers each run's observation with `attempt`; above 1 the
+request carries the number too, so the adapter can keep repeats apart. Failed
+executions and per-case timeouts remain incomplete observations, marked
+`unusable` with `timeout`, `adapter_error` (the adapter exited non-zero) or
+`adapter_output` (it did not print JSON): they stay in the report and enter no
+rate. Raw model output/stderr is not copied into reports. It refuses to overwrite
+an existing run. Agent/model costs and execution permissions are those of the
+external adapter.
 
 `--isolation` is required and is the operator's statement of what the agent
 could reach. The scorer cannot verify it; the report prints it so a reader can.
@@ -160,6 +165,10 @@ python3 scripts/evaluate.py --suite /path/to/suite.json run --label candidate \
   before the agent starts: equal digests show two runs began from the same files.
 - **Repeats.** When the request carries `"attempt": n`, the observation echoes
   `attempt` and that attempt's artifacts go to `<artifacts>/<hash>-<n>/`.
+- **Unusable runs.** When the host CLI times out or cannot be launched, the
+  adapter still writes its observation, marked `unusable`: `timeout` or
+  `adapter_error`. A non-zero host exit is a capture gap for the judge, not
+  unusable: it may be the agent's own failure.
 - **Host arguments.** Everything after `--` goes to the host CLI unchanged.
   Permissions, sandbox and model are the operator's choice; the adapter adds none,
   so without them a headless agent may be unable to edit files.
@@ -168,13 +177,15 @@ python3 scripts/evaluate.py --suite /path/to/suite.json run --label candidate \
 |---|---|---|---|
 | Claude Code | `claude -p <prompt> --output-format json --session-id <uuid>` | The saved transcript `~/.claude/projects/<slug>/<uuid>.jsonl` and its subagent transcripts, read as `claude`. It is found by session id, wherever the agent worked. | Flags from `claude --help` (2.1.345). One live run in December 2026 captured a transcript that `session.py` read without gaps; that run predates the neutral workspace, which is tested against a stand-in executable only. |
 | Codex | `codex exec --json --skip-git-repo-check <prompt>` | Stdout, read as `exec` | Flags from `codex exec --help` (codex-cli 0.177.1). Tested against a stand-in executable only: no live run. |
-| Copilot CLI | `copilot -p <prompt> --output-format json` | Stdout only. `session.py` has no reader for Copilot sessions, so extraction is unsupported: judge from `stdout.txt` and the workspace. | Flags from `copilot --help` (1.0.125). Tested against a stand-in executable only: no live run. |
+| Copilot CLI | `copilot -p <prompt> --output-format json --session-id <uuid>` | The saved event log `<COPILOT_HOME>/session-state/<uuid>/events.jsonl` (`--copilot-home`; default `$COPILOT_HOME`, else `~/.copilot`), else the same records from stdout, read as `copilot`. Records in neither is a gap and no session. | Documented: flags from `copilot --help`, the log location from `copilot help config` (1.0.125). Run in December 2026: through this adapter, the CLI in its documented offline mode against a stand-in model endpoint saved a log under the given id that `session.py` read without gaps, and without credentials it saved none and the adapter recorded the gap. No run with a hosted model. |
 
 The transcript location and record shapes are what was observed, not a promised
 host interface. Check a host's current `--help` when a run fails to start. The
-neutral workspace, the revealing-path refusal, the version and fixture digest and
-the attempt directories are tested against stand-in executables: no live agent
-run has exercised them on any host.
+neutral workspace, the revealing-path refusal, the version and fixture digest,
+the attempt directories and the `unusable` marks are tested against stand-in
+executables. The Copilot runs above went through them with the real CLI, but with
+a stand-in endpoint answering in place of a model: no live agent run has
+exercised them on any host.
 
 ## Observation
 
