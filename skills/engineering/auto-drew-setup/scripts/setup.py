@@ -16,9 +16,10 @@ CLI_VERSION = '1.10.1'  # The one place to bump the skills CLI; review its chang
 CLI = ('npx', '--yes', f'skills@{CLI_VERSION}')
 HERE = Path(__file__).resolve().parents[1]
 LOCK = HERE / 'upstreams.lock.json'
-ENTRY = ('auto-drew', 'auto-drew-setup', 'auto-drew-eval')
-ROUTERS = ('auto-drew', 'auto-drew-eval')
+ENTRY = ('auto-drew', 'auto-drew-setup', 'agent-eval')
+ROUTERS = ('auto-drew', 'agent-eval')
 ENTRY_SOURCE = 'andrewmccall/skills'
+RETIRED = {'auto-drew-eval': 'agent-eval'}  # Entry skills renamed; an old copy lingers until removed.
 # Competing top-level modes and their installers; never installed even when named.
 EXCLUDED = {'poteto-mode', 'setup-pstack', 'setup-matt-pocock-skills', 'figure-it-out', 'orchestrate'}
 ROUTE = re.compile(r'\.\./([a-z0-9][a-z0-9-]*)/SKILL\.md')
@@ -422,6 +423,9 @@ def install(args):
                    if row.get('source') in lock['sources'] and name not in pinned | set(ENTRY))
     for agent in agents:
         worker_agent(agent, global_scope, cwd, verify(cwd, agent, global_scope, lock, recorded))
+    for old in sorted(RETIRED.keys() & recorded.keys()):
+        print(f'{old} is now {RETIRED[old]}. Remove the old copy: '
+              + shlex.join([*CLI, 'remove', '--skill', old, '--agent', *agents, '--yes', *scope]))
     if stale:
         remove = [*CLI, 'remove', '--skill', *stale, '--agent', *agents, '--yes', *scope]
         if args.prune:

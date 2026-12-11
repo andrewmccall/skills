@@ -249,4 +249,4 @@ Report what changed, each Done line with its evidence and the revision it ran
 on, and what remains unverified. A plan, a generated test, a green build or
 another agent's summary does not by itself prove user-visible behaviour.
 
-Use `auto-drew-eval` for a requested session evaluation or harness comparison.
+Use `agent-eval` for a requested session evaluation or harness comparison.

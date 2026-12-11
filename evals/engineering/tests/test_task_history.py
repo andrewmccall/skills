@@ -9,7 +9,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 CORE = ROOT / 'skills/engineering/auto-drew'
-EVAL = ROOT / 'skills/engineering/auto-drew-eval'
+EVAL = ROOT / 'skills/engineering/agent-eval'
+SUITES = Path(__file__).resolve().parents[1] / 'suites'
+CATALOGUE = Path(__file__).resolve().parents[3] / 'skills/engineering/auto-drew/eval/catalogue.json'
 sys.path.insert(0, str(EVAL / 'scripts'))
 from session import read_history, prepare, review_directory
 
@@ -168,7 +170,7 @@ class TaskHistoryTests(unittest.TestCase):
         self.assertEqual({r['project'] for r in history['records']}, {str(main.resolve())})
         script = EVAL / 'scripts/session.py'
         result = subprocess.run([sys.executable, str(script), '--history', from_main['history'],
-                                 '--case-id', 'queue-walkthrough', '--label', 'review',
+                                 '--suite', str(SUITES / 'scenarios.json'), '--case-id', 'queue-walkthrough', '--label', 'review',
                                  '--store', self.store, '--project', worktree],
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -187,14 +189,14 @@ class TaskHistoryTests(unittest.TestCase):
                      '--reason', 'verified', '--store', self.store)
         self.assertEqual(result.returncode, 0, result.stderr)
         history = Path(json.loads(result.stdout)['history'])
-        args = ['--history', history, '--case-id', 'queue-walkthrough', '--label', 'review', '--store', self.store]
-        result = run('auto-drew-eval/scripts/session.py', *args)
+        args = ['--history', history, '--suite', str(SUITES / 'scenarios.json'), '--case-id', 'queue-walkthrough', '--label', 'review', '--store', self.store]
+        result = run('agent-eval/scripts/session.py', *args)
         self.assertEqual(result.returncode, 0, result.stderr)
         packets = list(history.parent.glob('*/evidence.json'))
         self.assertEqual(len(packets), 1)
         self.assertEqual(json.loads(packets[0].read_text())['project'], str(self.project.resolve()))
         self.assertEqual(list(other_project.iterdir()), [])
-        result = run('auto-drew-eval/scripts/session.py', *args, '--project', other_project)
+        result = run('agent-eval/scripts/session.py', *args, '--project', other_project)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('does not match', result.stderr)
         self.assertEqual(task.task_directory(self.project, 'behaviour', self.store),

@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parents[3] / 'skills/engineering/auto-drew-eval/scripts/rework.py'
+SCRIPT = Path(__file__).resolve().parents[3] / 'skills/engineering/agent-eval/scripts/rework.py'
 spec = importlib.util.spec_from_file_location('rework', SCRIPT)
 rework = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rework)

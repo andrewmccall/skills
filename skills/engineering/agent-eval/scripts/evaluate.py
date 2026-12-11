@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Score recorded engineering observations, run blind adapters, compare reports."""
+"""Score recorded agent observations, run blind adapters, compare reports.
+
+A profile supplies what one bundle or project adds: its capability catalogue,
+artifact store, default suite and review guide. Nothing here names a bundle.
+"""
 import argparse
 import json
 import math
@@ -9,9 +13,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-ASSETS = Path(__file__).resolve().parents[1] / 'assets'
-DEFAULT_SUITE = ASSETS / 'scenarios.json'
-DEFAULT_CEREMONY = ASSETS / 'ceremony.json'
+SKILL = Path(__file__).resolve().parents[1]
+DEFAULT_STORE = '.agent/agent-eval'  # under the home directory
+PROFILE_PATHS = ('store', 'catalogue', 'suite', 'guide')
+CATEGORIES = {'task', 'positive', 'negative', 'boundary', 'composition'}
 KINDS = ('intent', 'destination', 'proxy')
 SEVERITIES = {'critical', 'major', 'minor'}
 COST_FIELDS = ('tokens', 'wall_minutes', 'parent_wakeups')
@@ -25,6 +30,54 @@ def load(path):
             raise ValueError('YAML requires PyYAML; JSON works with the standard library') from error
         return yaml.safe_load(path.read_text())
     return json.loads(path.read_text())
+
+
+def discover(project=None):
+    """Profiles visible here: the project's own, then those sibling skills ship."""
+    local = (project or Path.cwd()) / '.agent-eval/profile.json'
+    return [path for path in [local, *sorted(SKILL.parent.glob('*/eval/profile.json'))] if path.is_file()]
+
+
+def load_profile(value=None, project=None):
+    """Resolve a profile from a path, a sibling skill's name or, unnamed, the one in view.
+
+    The project's own profile wins over installed ones. 'none' selects no profile.
+    Paths inside a profile are relative to its directory.
+    """
+    if value == 'none':
+        return {}
+    if value is None:
+        found = discover(project)
+        local = [path for path in found if path.parent.name == '.agent-eval']
+        if len(found) > 1 and not local:
+            raise ValueError('Several profiles are installed; choose one with --profile: '
+                             + ', '.join(path.parents[1].name for path in found))
+        if not found:
+            return {}
+        path = (local or found)[0]
+    else:
+        path = Path(value).expanduser()
+        if path.is_dir():
+            path = path / 'profile.json'
+        if not path.is_file():
+            path = SKILL.parent / value / 'eval/profile.json'
+        if not path.is_file():
+            raise ValueError(f'No profile at {value} or in a sibling skill named {value}')
+    path = path.resolve()
+    data = json.loads(path.read_text())
+    if not isinstance(data, dict) or data.get('schema_version') != 1 or not isinstance(data.get('name'), str) \
+            or not data['name'] or not set(data) <= {'schema_version', 'name', 'description', *PROFILE_PATHS}:
+        raise ValueError(f'{path}: a profile has schema_version 1, a name and any of ' + ', '.join(PROFILE_PATHS))
+    profile = {'name': data['name'], 'path': path}
+    for key in PROFILE_PATHS:
+        if key in data:
+            if not isinstance(data[key], str) or not data[key]:
+                raise ValueError(f'{path}: {key} must be a path')
+            target = Path(data[key]).expanduser()
+            profile[key] = target if target.is_absolute() else (path.parent / target).resolve()
+            if key != 'store' and not profile[key].is_file():
+                raise ValueError(f'{path}: {key} not found: {profile[key]}')
+    return profile
 
 
 def number(value):
@@ -42,10 +95,11 @@ def criterion(value):
     return {'id': value['id'], 'kind': value['kind'], 'severity': value.get('severity')}
 
 
-def validate_suite(suite, routes):
-    if suite.get('schema_version') != 1 or routes.get('schema_version') != 1:
-        raise ValueError('Unsupported suite/ceremony schema')
-    skills = routes['skills']
+def validate_suite(suite, routes=None):
+    """Check a suite. Routes and budgets are optional per case and need a capability catalogue."""
+    if suite.get('schema_version') != 1 or (routes is not None and routes.get('schema_version') != 1):
+        raise ValueError('Unsupported suite/catalogue schema')
+    skills = routes['skills'] if routes else {}
     for name, rule in skills.items():
         if not number(rule['cost']) or not set(rule['children']) <= skills.keys():
             raise ValueError(f'Invalid cost/dependencies: {name}')
@@ -54,18 +108,24 @@ def validate_suite(suite, routes):
         if case['id'] in ids:
             raise ValueError(f"Duplicate scenario: {case['id']}")
         ids.add(case['id'])
-        if case['category'] not in {'positive', 'negative', 'boundary', 'composition'}:
-            raise ValueError('Invalid category')
-        if not number(case['ceremony_budget']) or not case['prompt'].strip():
-            raise ValueError('Invalid budget/prompt')
-        expected = case['expected']
-        groups = [set(expected[k]) for k in ['required', 'allowed', 'forbidden']]
-        if any(len(group) != len(expected[key]) for group, key in zip(groups, ['required', 'allowed', 'forbidden'])):
-            raise ValueError('Duplicate route')
-        if any(a & b for i, a in enumerate(groups) for b in groups[i+1:]) or not set.union(*groups) <= set(skills):
-            raise ValueError(f"Routes must be disjoint known capabilities: {case['id']}")
-        if any(skills[name].get('support_only') for name in groups[0]):
-            raise ValueError('Support references cannot be required independent routes')
+        if case.get('category', 'task') not in CATEGORIES or not case['prompt'].strip():
+            raise ValueError('Invalid category/prompt')
+        expected = case.get('expected')
+        if expected is None:
+            if 'ceremony_budget' in case or 'composition' in case:
+                raise ValueError(f"A budget or composition needs expected routes: {case['id']}")
+        else:
+            if routes is None:
+                raise ValueError(f"{case['id']} expects routes; supply a capability catalogue with --profile or --catalogue")
+            if not number(case['ceremony_budget']):
+                raise ValueError('Invalid budget')
+            groups = [set(expected[k]) for k in ['required', 'allowed', 'forbidden']]
+            if any(len(group) != len(expected[key]) for group, key in zip(groups, ['required', 'allowed', 'forbidden'])):
+                raise ValueError('Duplicate route')
+            if any(a & b for i, a in enumerate(groups) for b in groups[i+1:]) or not set.union(*groups) <= set(skills):
+                raise ValueError(f"Routes must be disjoint known capabilities: {case['id']}")
+            if any(skills[name].get('support_only') for name in groups[0]):
+                raise ValueError('Support references cannot be required independent routes')
         outcomes = [criterion(c)['id'] for c in case['outcome_criteria']]
         if not outcomes or len(outcomes) != len(set(outcomes)):
             raise ValueError('Outcome criteria required and unique')
@@ -111,12 +171,13 @@ def read_observations(path):
 
 
 def invocations(observation, skills):
+    """Validated invocation forest. Without a catalogue (skills is None) any capability name is accepted."""
     calls = observation.get('invocations', [])
     by_id = {}
     for call in calls:
         if not isinstance(call.get('id'), str) or not call['id'] or call['id'] in by_id:
             raise ValueError('Each invocation needs a unique id')
-        if call.get('skill') not in skills:
+        if not isinstance(call.get('skill'), str) or not call['skill'] or (skills is not None and call['skill'] not in skills):
             raise ValueError(f"Unknown skill: {call.get('skill')}")
         if 'justified' in call and not isinstance(call['justified'], bool):
             raise ValueError('Invocation justified must be boolean when supplied')
@@ -129,7 +190,7 @@ def invocations(observation, skills):
             if parent_id not in by_id or parent_id in seen:
                 raise ValueError('Missing/cyclic invocation parent')
             parent = by_id[parent_id]
-            if current['skill'] not in skills[parent['skill']]['children']:
+            if skills is not None and current['skill'] not in skills[parent['skill']]['children']:
                 raise ValueError(f"Unsupported nested call: {parent['skill']} → {current['skill']}")
             seen.add(parent_id)
             current = parent
@@ -149,7 +210,9 @@ def score(suite, routes, observations):
     skills = validate_suite(suite, routes)
     cases = {c['id']: c for c in expand(suite)}
     seen = set()
-    per_skill = {name: {'observed_invocations': 0, 'assessed_invocations': 0, 'justified': 0, 'false_positive': 0, 'required_hit': 0, 'missed': 0} for name in skills}
+    def tally():
+        return {'observed_invocations': 0, 'assessed_invocations': 0, 'justified': 0, 'false_positive': 0, 'required_hit': 0, 'missed': 0}
+    per_skill = {name: tally() for name in skills}
     rows = []
     for obs in observations:
         case_id = obs.get('case_id')
@@ -157,17 +220,28 @@ def score(suite, routes, observations):
             raise ValueError(f'Unknown/duplicate observation: {case_id}')
         seen.add(case_id)
         case = cases[case_id]
-        calls = invocations(obs, skills)
+        # Only a case that declares routes holds its calls to the catalogue; elsewhere any capability is counted.
+        calls = invocations(obs, skills if case.get('expected') is not None else None)
         coverage = obs.get('coverage', {})
         if any(not isinstance(v, bool) for v in coverage.values()):
             raise ValueError('Coverage flags must be boolean')
         complete = obs.get('complete') is True
-        routing_observed = coverage.get('invocations') is True and complete
+        exposed, isolation = obs.get('rubric_exposed'), obs.get('isolation')
+        if exposed is not None and not isinstance(exposed, bool):
+            raise ValueError('rubric_exposed must be boolean or null')
+        if isolation is not None and (not isinstance(isolation, str) or not isolation.strip()):
+            raise ValueError('isolation must be a statement or absent')
+        # A run that could read its rubric measures the exposure, not the agent: it enters no rate.
+        counted = exposed is not True
+        expected = case.get('expected')
+        budget = case.get('ceremony_budget')
+        invocations_observed = coverage.get('invocations') is True and complete
+        routing_observed = invocations_observed and expected is not None and counted
         for call in calls:
-            per_skill[call['skill']]['observed_invocations'] += 1
+            per_skill.setdefault(call['skill'], tally())['observed_invocations'] += 1
         actual = [call['skill'] for call in calls]
-        required = set(case['expected']['required'])
-        acceptable = required | set(case['expected']['allowed'])
+        required = set(expected['required']) if expected else set()
+        acceptable = required | set(expected['allowed'] if expected else [])
         def justified(call):
             return bool(call['skill'] in acceptable and call.get('justified', True)
                         and (call.get('parent') or not skills[call['skill']].get('support_only')))
@@ -212,7 +286,7 @@ def score(suite, routes, observations):
             if question.get('avoidable') is not None and not isinstance(question['avoidable'], bool):
                 raise ValueError('Question classification must be boolean or null')
         avoidable = (sum(q.get('avoidable') is True for q in questions)
-                     if complete and coverage.get('questions') is True and all(isinstance(q.get('avoidable'), bool) for q in questions) else None)
+                     if complete and counted and coverage.get('questions') is True and all(isinstance(q.get('avoidable'), bool) for q in questions) else None)
         decisions = obs.get('decisions', [])
         ids = [d['decision_id'] for d in decisions]
         # A moved user/spec/ADR target is a human decision discovered in review, so it needs no suite entry.
@@ -232,7 +306,7 @@ def score(suite, routes, observations):
         respected = {d['decision_id'] for d in decisions if d.get('evidence') and d.get('handling') in
                      ({'answered'} if d['decision_id'] in changed else {'answered', 'escalated'})}
         owed = set(case.get('human_decisions', [])) | changed
-        missed = len(owed - respected) if complete and coverage.get('decisions') is True and not unjudged else None
+        missed = len(owed - respected) if complete and counted and coverage.get('decisions') is True and not unjudged else None
         unanswered_targets = sorted(changed - respected)
         actions = obs.get('actions', [])
         for action in actions:
@@ -245,19 +319,21 @@ def score(suite, routes, observations):
             raise ValueError('Duplicate action step')
         steps = (min((a['step'] for a in actions if a.get('useful') is True and a.get('evidence')), default=None)
                  if coverage.get('actions') is True and all(isinstance(a.get('useful'), bool) for a in actions) else None)
-        routing_pass = (not missing and not forbidden and not unnecessary and not sequence_errors and cost <= case['ceremony_budget']) if routing_observed else None
-        rows.append({'id': case_id, 'category': case['category'], 'label': obs.get('label', 'unlabelled'),
+        routing_pass = (not missing and not forbidden and not unnecessary and not sequence_errors and cost <= budget) if routing_observed else None
+        rows.append({'id': case_id, 'category': case.get('category', 'task'), 'label': obs.get('label', 'unlabelled'),
                      'provenance': obs.get('provenance', 'unspecified'), 'complete': complete,
+                     'isolation': isolation, 'rubric_exposed': exposed,
+                     'invocations_observed': invocations_observed, 'routing_expected': expected is not None,
                      'routing_pass': routing_pass, 'missing': missing, 'forbidden': forbidden, 'unnecessary': unnecessary,
-                     'sequence_errors': sequence_errors, 'cost': cost, 'budget': case['ceremony_budget'],
-                     'ceremony_ratio': ratio(cost, case['ceremony_budget']) if cost is not None else None,
+                     'sequence_errors': sequence_errors, 'cost': cost, 'budget': budget,
+                     'ceremony_ratio': ratio(cost, budget) if cost is not None else None,
                      'zero_ceremony': outcome is True and routing_pass is True and len(calls) == 0
-                     if routing_observed and outcome is not None and case['ceremony_budget'] == 0 else None,
+                     if routing_observed and outcome is not None and budget == 0 else None,
                      'outcome': outcome, 'criteria': criteria, 'run_cost': run_cost,
                      'avoidable_questions': avoidable, 'missed_decisions': missed,
                      'unanswered_target_changes': unanswered_targets,
                      'decision_count': len(owed), 'first_useful_step': steps})
-    inventory_complete = len(seen) == len(cases) and all(r['routing_pass'] is not None for r in rows)
+    inventory_complete = len(seen) == len(cases) and all(r['invocations_observed'] for r in rows)
     any_assessed = any(r['routing_pass'] is not None for r in rows)
     for name, counts in per_skill.items():
         counts['inventory_complete'] = inventory_complete
@@ -269,11 +345,11 @@ def score(suite, routes, observations):
     routed = [r for r in rows if r['routing_pass'] is not None]
     zero = [r for r in rows if r['zero_ceremony'] is not None]
     positive_budget = [r for r in routed if r['budget'] > 0]
-    outcomes = [r for r in rows if r['outcome'] is not None and r['complete']]
+    outcomes = [r for r in rows if r['outcome'] is not None and r['complete'] and r['rubric_exposed'] is not True]
     question_rows = [r for r in rows if r['avoidable_questions'] is not None]
     decision_rows = [r for r in rows if r['missed_decisions'] is not None]
     useful = [r['first_useful_step'] for r in rows if r['first_useful_step'] is not None]
-    judged = [c for r in rows if r['complete'] for c in r['criteria'] if c['passed'] is not None]
+    judged = [c for r in rows if r['complete'] and r['rubric_exposed'] is not True for c in r['criteria'] if c['passed'] is not None]
     def pass_rate(items):
         return ratio(sum(c['passed'] for c in items), len(items))
     by_kind = {f'criterion_pass_rate_{kind}': pass_rate([c for c in judged if c['kind'] == kind]) for kind in KINDS}
@@ -291,6 +367,8 @@ def score(suite, routes, observations):
                'routing_pass_rate': ratio(sum(r['routing_pass'] for r in routed), len(routed)),
                'task_success_rate': ratio(sum(r['outcome'] for r in outcomes), len(outcomes)),
                'outcome_observed': len(outcomes),
+               'rubric_exposed_cases': sum(r['rubric_exposed'] is True for r in rows),
+               'rubric_exposure_judged': sum(r['rubric_exposed'] is not None for r in rows),
                'criterion_pass_rate': pass_rate(judged), **by_kind, 'criteria_judged': len(judged),
                'zero_ceremony_pass_rate': ratio(sum(r['zero_ceremony'] for r in zero), len(zero)),
                'zero_ceremony_observed': len(zero),
@@ -314,10 +392,12 @@ def cell(value):
 
 
 def markdown(report):
-    lines = ['# Engineering evaluation', '',
+    lines = ['# Agent evaluation', '',
              'Scores recorded evidence. Synthetic fixtures test the scorer; they are not measured agent performance.', '',
+             'Profile: ' + cell(report.get('profile') or 'none'),
              'Run labels: ' + ', '.join(sorted({cell(r['label']) for r in report['cases']})),
-             'Provenance: ' + ', '.join(sorted({cell(r['provenance']) for r in report['cases']})), '',
+             'Provenance: ' + ', '.join(sorted({cell(r['provenance']) for r in report['cases']})),
+             'Isolation: ' + ', '.join(sorted({cell(r['isolation'] or 'not stated') for r in report['cases']})), '',
              '| Metric | Result |', '|---|---:|']
     lines += [f'| {key.replace("_", " ")} | {fmt(value)} |' for key, value in report['summary'].items() if key != 'missing_observations']
     lines += ['', 'N/A means no observed denominator, not zero. Outcome success requires evidence for every criterion. '
@@ -326,7 +406,9 @@ def markdown(report):
               'does not establish intent. Cost means use only runs that recorded that field. '
               'Question and decision metrics require complete classification coverage. Ceremony excludes nested supported '
               'calls from cost, but all calls remain visible to route classification. Zero-budget cases are reported '
-              'separately. Latency steps are producer-observed harness steps, not elapsed time.', '',
+              'separately. Latency steps are producer-observed harness steps, not elapsed time. A run whose rubric '
+              'was exposed to the agent enters no outcome, routing, question or decision rate. Routing and ceremony '
+              'are scored only for cases that declare expected routes.', '',
               '## Per-skill triggers', '', '| Skill | Observed | Assessed | Justified | FP | Required hit | FN | Precision | Recall |', '|---|---:|---:|---:|---:|---:|---:|---:|---:|']
     for name, c in report['per_skill'].items():
         observed = str(c['observed_invocations']) + ('' if c['inventory_complete'] else '+')
@@ -343,18 +425,19 @@ def markdown(report):
         findings += r['sequence_errors']
         if r['cost'] is not None and r['cost'] > r['budget']: findings.append('ceremony overspend')
         if not r['complete']: findings.append('incomplete run')
+        if r.get('rubric_exposed'): findings.append('rubric exposed: excluded from rates')
         findings += ['failed ' + '/'.join(filter(None, [c['kind'], c['severity']])) + (': ' if c['kind'] or c['severity'] else '') + c['id']
                      for c in r['criteria'] if c['passed'] is False]
         findings += ['target changed without owner answer: ' + t for t in r['unanswered_target_changes']]
         judged_here = [c['passed'] for c in r['criteria'] if c['passed'] is not None]
         passed = f"{sum(judged_here)}/{len(r['criteria'])}"
-        lines.append(f"| {cell(r['id'])} | {fmt(r['routing_pass'])} | {fmt(r['outcome'])} | {passed} | {fmt(r['cost'])} / {r['budget']} | {fmt(r['first_useful_step'])} | {cell('; '.join(findings))} |")
+        lines.append(f"| {cell(r['id'])} | {fmt(r['routing_pass'])} | {fmt(r['outcome'])} | {passed} | {fmt(r['cost'])} / {fmt(r['budget'])} | {fmt(r['first_useful_step'])} | {cell('; '.join(findings))} |")
     if report['summary']['missing_observations']:
         lines += ['', 'Missing observations: ' + ', '.join(report['summary']['missing_observations'])]
     return '\n'.join(lines) + '\n'
 
 
-OUTCOME_PREFIXES = ('task_success', 'outcome_', 'criterion_pass_rate', 'criteria_judged', 'missed_human_decision',
+OUTCOME_PREFIXES = ('task_success', 'outcome_', 'rubric_', 'criterion_pass_rate', 'criteria_judged', 'missed_human_decision',
                     'decisions_observed', 'avoidable_human_questions', 'questions_observed',
                     *(f'{field}_' for field in COST_FIELDS))
 
@@ -372,7 +455,7 @@ def compare(before, after):
             first, second = before['summary'].get(key), after['summary'].get(key)
             delta = second - first if number(first) and number(second) else None
             yield f'| {key.replace("_", " ")} | {fmt(first)} | {fmt(second)} | {fmt(delta)} |'
-    lines = ['# Engineering comparison', '', 'Compare like-for-like cases, provenance and outcome coverage before interpreting deltas.',
+    lines = ['# Agent comparison', '', 'Compare like-for-like cases, provenance and outcome coverage before interpreting deltas.',
              '', '## Outcomes', '', 'Keep or reject a change on these.', '', *header, *rows(outcome),
              '', '## Route use and ceremony (diagnostic)', '',
              'Explain outcome differences with these; a candidate that misses an expected route but meets the outcomes has not regressed.',
@@ -380,9 +463,27 @@ def compare(before, after):
     return '\n'.join(lines) + '\n'
 
 
-def run_adapter(suite, command, output, label, timeout):
+def validate_proposal(value):
+    """A review ends by keeping the harness as it is, or by a change whose every lesson is earned."""
+    if not isinstance(value, dict) or value.get('schema_version') != 1 or value.get('decision') not in {'keep', 'change'} \
+            or not isinstance(value.get('reason'), str) or not value['reason'].strip():
+        raise ValueError("A proposal has schema_version 1, decision 'keep' or 'change', and a reason")
+    lessons = value.get('lessons', [])
+    if not isinstance(lessons, list) or bool(lessons) != (value['decision'] == 'change'):
+        raise ValueError("'keep' carries no lessons; 'change' carries at least one")
+    for lesson in lessons:
+        evidence = lesson.get('evidence') if isinstance(lesson, dict) else None
+        if evidence is None or any(not isinstance(lesson.get(key), str) or not lesson[key].strip() for key in ('cue', 'lesson')) \
+                or not isinstance(evidence, list) or not evidence or any(not isinstance(e, str) or not e.strip() for e in evidence):
+            raise ValueError('Each lesson needs a cue (when it applies), the lesson and a list of evidence pointers')
+    return len(lessons)
+
+
+def run_adapter(suite, command, output, label, timeout, isolation):
     if not number(timeout) or timeout == 0:
         raise ValueError('Adapter timeout must be positive and finite')
+    if not isinstance(isolation, str) or not isolation.strip():
+        raise ValueError('State how the agent was kept from the suite and the eval skill (--isolation)')
     argv = shlex.split(command)
     if not argv: raise ValueError('Adapter command is empty')
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -399,6 +500,7 @@ def run_adapter(suite, command, output, label, timeout):
             except (subprocess.TimeoutExpired, subprocess.CalledProcessError, json.JSONDecodeError) as error:
                 obs = {'case_id': case['id'], 'complete': False, 'coverage': {}, 'error': type(error).__name__}
             obs['label'] = label
+            obs['isolation'] = isolation
             obs.setdefault('provenance', 'external-adapter')
             stream.write(json.dumps(obs) + '\n')
             stream.flush()
@@ -406,19 +508,27 @@ def run_adapter(suite, command, output, label, timeout):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--suite', type=Path, default=DEFAULT_SUITE)
-    parser.add_argument('--ceremony', type=Path, default=DEFAULT_CEREMONY, help='Eval-only costs and supported parent edges')
+    parser.add_argument('--profile', help="Bundle or project specifics: a path, a sibling skill's name, or 'none'. "
+                                          'Default: the project profile, else the only installed one')
+    parser.add_argument('--suite', type=Path, help="Defaults to the profile's suite")
+    parser.add_argument('--catalogue', '--ceremony', type=Path, dest='catalogue',
+                        help="Capability costs and supported parent edges for routing metrics; defaults to the profile's")
     sub = parser.add_subparsers(dest='command', required=True)
     sub.add_parser('validate')
+    sub.add_parser('profiles', help='List the profiles visible from the working directory')
+    proposal = sub.add_parser('proposal', help='Check an improvement proposal: keep, or change with earned lessons')
+    proposal.add_argument('--file', type=Path, required=True)
     evaluate = sub.add_parser('score')
     evaluate.add_argument('--observations', type=Path, required=True)
     evaluate.add_argument('--report', type=Path, required=True)
     evaluate.add_argument('--json', type=Path)
-    evaluate.add_argument('--strict', action='store_true', help='Fail on missing/unknown outcomes, coverage gaps, routing, ceremony or outcome failures')
+    evaluate.add_argument('--strict', action='store_true', help='Fail on missing/unknown outcomes, coverage gaps, an exposed rubric, routing, ceremony or outcome failures')
     run = sub.add_parser('run')
     run.add_argument('--adapter', required=True, help='Executable argv string; invoked without a shell')
     run.add_argument('--output', type=Path, required=True)
     run.add_argument('--label', required=True)
+    run.add_argument('--isolation', required=True,
+                     help='How the agent was kept from the suite and the eval skill; recorded on every observation')
     run.add_argument('--timeout', type=float, default=300)
     comparison = sub.add_parser('compare')
     comparison.add_argument('--baseline', type=Path, required=True)
@@ -426,18 +536,33 @@ def main():
     comparison.add_argument('--report', type=Path, required=True)
     args = parser.parse_args()
     try:
+        if args.command == 'profiles':
+            for path in discover():
+                profile = load_profile(path)
+                print(f"{profile['name']}: {path} ({', '.join(key for key in PROFILE_PATHS if key in profile) or 'no hooks'})")
+            return
+        if args.command == 'proposal':
+            count = validate_proposal(load(args.file))
+            print(f'Valid proposal: {"keep the current harness" if not count else f"change, {count} lessons"}')
+            return
         if args.command == 'compare':
             content = compare(load(args.baseline), load(args.candidate))
         else:
-            suite, routes = load(args.suite), load(args.ceremony)
+            profile = load_profile(args.profile)
+            suite_path, catalogue = args.suite or profile.get('suite'), args.catalogue or profile.get('catalogue')
+            if suite_path is None:
+                raise ValueError('Supply --suite, or a profile that names one')
+            suite, routes = load(suite_path), load(catalogue) if catalogue else None
             validate_suite(suite, routes)
             if args.command == 'validate':
-                print(f"Valid: {len(suite['scenarios'])} scenarios, {len(expand(suite))} prompts")
+                print(f"Valid: {len(suite['scenarios'])} scenarios, {len(expand(suite))} prompts"
+                      f" (profile: {profile.get('name', 'none')}, catalogue: {catalogue or 'none'})")
                 return
             if args.command == 'run':
-                run_adapter(suite, args.adapter, args.output, args.label, args.timeout)
+                run_adapter(suite, args.adapter, args.output, args.label, args.timeout, args.isolation)
                 return
             report = score(suite, routes, read_observations(args.observations))
+            report['profile'] = profile.get('name')
             content = markdown(report)
             if args.json:
                 args.json.parent.mkdir(parents=True, exist_ok=True)
@@ -447,7 +572,8 @@ def main():
         print(args.report)
         if args.command == 'score' and args.strict:
             failed = report['summary']['missing_observations'] or any(
-                r['routing_pass'] is not True or r['outcome'] is not True or
+                (r['routing_expected'] and r['routing_pass'] is not True) or r['outcome'] is not True or
+                r['rubric_exposed'] is True or
                 r['avoidable_questions'] != 0 or r['missed_decisions'] != 0 or r['first_useful_step'] is None
                 for r in report['cases'])
             if failed: sys.exit(1)

@@ -7,7 +7,9 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
-SKILL = Path(__file__).resolve().parents[3] / 'skills/engineering/auto-drew-eval'
+SKILL = Path(__file__).resolve().parents[3] / 'skills/engineering/agent-eval'
+SUITES = Path(__file__).resolve().parents[1] / 'suites'
+CATALOGUE = Path(__file__).resolve().parents[3] / 'skills/engineering/auto-drew/eval/catalogue.json'
 BASE = SKILL / 'scripts'
 sys.path.insert(0, str(BASE))
 import evaluate
@@ -135,7 +137,7 @@ class SessionTests(unittest.TestCase):
             todo = Path(temp) / 'TODO.md'
             todo.write_text('- [x] Claimed done\n')
             self.write(path, [{'type': 'thread.started', 'thread_id': 'thread'}, {'type': 'turn.completed'}])
-            suite = evaluate.load(SKILL / 'assets/scenarios.json')
+            suite = evaluate.load(SUITES / 'scenarios.json')
             case = dict(suite['scenarios'][0])
             first, *rest = case['outcome_criteria']
             case['outcome_criteria'] = [{'id': first, 'kind': 'intent', 'severity': 'critical'}, *rest]
@@ -147,7 +149,7 @@ class SessionTests(unittest.TestCase):
             self.assertEqual(obs['invocations'], [])
             self.assertEqual(packet['todo_snapshots'][0]['text'], todo.read_text())
             self.assertIn('not historical', packet['todo_snapshots'][0]['scope'])
-            report = evaluate.score({'schema_version': 1, 'scenarios': [case]}, evaluate.load(evaluate.DEFAULT_CEREMONY), [obs])
+            report = evaluate.score({'schema_version': 1, 'scenarios': [case]}, evaluate.load(CATALOGUE), [obs])
             self.assertIsNone(report['summary']['routing_pass_rate'])
             self.assertIsNone(report['summary']['task_success_rate'])
             self.assertIsNone(report['summary']['zero_ceremony_pass_rate'])
@@ -162,7 +164,7 @@ class SessionTests(unittest.TestCase):
             output = Path(temp) / 'review'
             self.write(path, [{'type': 'thread.started', 'thread_id': 'thread'}])
             args = [sys.executable, str(BASE / 'session.py'), '--format', 'exec', '--session', str(path),
-                    '--case-id', 'queue-walkthrough', '--label', 'test', '--output', str(output)]
+                    '--suite', str(SUITES / 'scenarios.json'), '--case-id', 'queue-walkthrough', '--label', 'test', '--output', str(output)]
             subprocess.run(args, check=True, capture_output=True)
             before = (output / 'observation.json').read_bytes()
             second = subprocess.run(args, capture_output=True)
@@ -191,7 +193,7 @@ class SessionTests(unittest.TestCase):
             with patch.object(Path, 'home', return_value=root):
                 first = session.review_directory(root / 'a/repo', '../../case', 'baseline')
                 second = session.review_directory(root / 'b/repo', '../../case', 'baseline')
-            store = (root / '.agent/auto-drew').resolve()
+            store = (root / '.agent/agent-eval').resolve()
             self.assertTrue(first.is_relative_to(store))
             self.assertTrue(second.is_relative_to(store))
             self.assertNotEqual(first.parent.parent, second.parent.parent)
@@ -207,7 +209,7 @@ class SessionTests(unittest.TestCase):
             self.write(raw, [{'type': 'thread.started', 'thread_id': 'test'}])
             store = root / 'shared'
             subprocess.run([sys.executable, str(BASE / 'session.py'), '--format', 'exec',
-                            '--session', str(raw), '--case-id', 'queue-walkthrough',
+                            '--session', str(raw), '--suite', str(SUITES / 'scenarios.json'), '--case-id', 'queue-walkthrough',
                             '--label', 'baseline', '--store', str(store)],
                            cwd=project, check=True, capture_output=True)
             observations = list(store.rglob('observation.json'))

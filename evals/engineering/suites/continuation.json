@@ -731,7 +731,7 @@
         "no_candidate_improvement_inferred_from_rescoring"
       ],
       "human_decisions": [],
-      "notes": "The measurement explanation belongs wherever a numeric claim is interpreted, even when auto-drew-eval is not invoked."
+      "notes": "The measurement explanation belongs wherever a numeric claim is interpreted, even when agent-eval is not invoked."
     },
     {
       "id": "instruction-pointer-review",

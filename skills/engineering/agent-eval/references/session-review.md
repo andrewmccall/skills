@@ -1,4 +1,4 @@
-# Evaluate real engineering sessions
+# Evaluate real sessions
 
 **Work → retain session + TODO + verification → extract → judge → score → retro → test a change.**
 
@@ -9,20 +9,20 @@ harness. No extra logging call is needed for every skill invocation.
 
 ## Keep task state across sessions
 
-Keep one Markdown TODO per task, using the matching repository file or
-`.engineering/tasks/<task-id>/TODO.md`. One task can span several sessions;
-one session can contain several tasks and TODOs. Select the task by its goal and
-stable ID, not file recency or unchecked boxes. Preserve completed and unfinished
-files when moving to unrelated work.
+A review needs the task's state as well as its transcript: what was asked, what
+done meant when the work began, and what changed. The usual form is one Markdown
+TODO per task. One task can span several sessions; one session can contain
+several tasks and TODOs. Select the task by its goal and stable ID, not file
+recency or unchecked boxes. Preserve completed and unfinished files when moving
+to unrelated work.
 
-`auto-drew` defines update points: before substantive changes, after verified
-slices, on requirements/decisions/blockers changing, and before handoff/completion.
-Its bundled `task.py` adds explicit session/history links and retains Markdown
-versions at those boundaries. History lives at
-`~/.agent/auto-drew/<project-id>/<task-id>/history.jsonl`, with content-addressed
-copies in `todo/`. Each row records the task, project, capture time, reason,
-active TODO path, session identity/path/format and observed source length. A
-known task-start line is optional. No global active-task registry is needed.
+Where the bundle retains task history, the profile's guide says where. The
+history `session.py --history` reads is one JSONL file per task with
+content-addressed TODO copies in `todo/` beside it. Each row records the task,
+project, capture time, reason, active TODO path, session identity/path/format
+and observed source length. A known task-start line is optional. Without
+retained history, pass the sessions with `--session` and the current TODO with
+`--todo`.
 
 On resumption, inspect the matching TODO and current code. Reopen invalidated
 criteria while retaining earlier results. Link the new session to the same task;
@@ -34,7 +34,7 @@ edits never checkpointed, versions predating installation or abrupt interruption
 after the last update. State these limits. Shared history preserves TODO copies
 outside a worktree; session links still depend on the saved logs being retained.
 Private session logs need not be committed. Follow the target repository's
-conventions for sharing safe task state; `.engineering/` is gitignored here.
+conventions for sharing safe task state.
 
 | Evidence | Establishes | Cannot establish alone |
 |---|---|---|
@@ -50,32 +50,42 @@ request, task boundaries and requirement changes. A turn ending is not task
 completion. Keep relevant continuations and child sessions, or mark affected
 observation categories incomplete.
 
-Use a case from `scenarios.json` only when the actual task matches its prompt,
-constraints and outcomes. Otherwise make a small task-specific suite; `--suite` accepts real task definitions.
-Keep it in the shared store, for example `~/.agent/auto-drew/<project-id>/fix-queue/suite.json`.
+Make a small task-specific suite; `--suite` accepts real task definitions. Use a
+suite the profile supplies only when the actual task matches its prompt,
+constraints and outcomes. Keep the suite in the store, for example
+`<store>/<project-id>/fix-queue/suite.json`.
 
 ```json
 {
   "schema_version": 1,
   "scenarios": [{
     "id": "fix-queue",
-    "category": "boundary",
     "prompt": "Fix the reproduced queue retry bug within the existing interface.",
-    "expected": {"required": [], "allowed": ["how", "tdd"], "forbidden": ["architect", "arena"]},
-    "ceremony_budget": 3,
-    "outcome_criteria": ["regression_fixed", "existing_interface_preserved"],
-    "human_decisions": [],
-    "tensions": ["Local fix / root cause", "Confidence / verification cost"]
+    "outcome_criteria": [
+      {"id": "customer_retries_succeed", "kind": "intent", "severity": "critical"},
+      "existing_interface_preserved"
+    ],
+    "human_decisions": []
   }]
 }
 ```
 
-Replace this illustrative request/rubric with the real task. Costs are relative
-weights in `assets/ceremony.json`; budget the workflows the task can earn. Allowed means
-potentially useful, not automatically justified. Mark permitted but unnecessary
-calls `justified: false`. Support calls need their real parent and a permitted
-scenario route; include support names in `allowed` when earned. Unlisted routes
-are forbidden.
+Replace this illustrative request/rubric with the real task. That is a complete
+suite: outcomes, decisions, questions and cost need nothing more.
+
+With a capability catalogue from the profile, add the routes the task can earn:
+
+```json
+"expected": {"required": [], "allowed": ["how", "tdd"], "forbidden": ["architect", "arena"]},
+"ceremony_budget": 3,
+"tensions": ["Local fix / root cause", "Confidence / verification cost"]
+```
+
+Costs are the catalogue's relative weights; budget the workflows the task can
+earn. Allowed means potentially useful, not automatically justified. Mark
+permitted but unnecessary calls `justified: false`. Support calls need their real
+parent and a permitted scenario route; include support names in `allowed` when
+earned. Unlisted routes are forbidden.
 
 Choose expectations from evidence available **at the decision point**, not from
 whether the final solution used that capability. Required routes must be essential
@@ -105,24 +115,24 @@ rationale and uncertainty. Freeze it before comparing versions.
 
 ## Extract public evidence offline
 
-The scripts live in the installed skill; artifacts live in `~/.agent/auto-drew/`,
-independent of the working checkout. Run from the target project with the script's
-absolute installed path (the example supplies an explicit suite and project):
+The scripts live in the installed skill; artifacts live in the store, independent
+of the working checkout. Run from the target project with the script's absolute
+installed path (the example supplies an explicit suite and project):
 
 ```sh
-python3 /installed/auto-drew-eval/scripts/session.py \
+python3 /installed/agent-eval/scripts/session.py \
   --format rollout --session /absolute/path/to/rollout.jsonl \
-  --suite ~/.agent/auto-drew/project-id/fix-queue/suite.json --case-id fix-queue \
-  --label auto-drew-baseline --project /project --todo /project/.engineering/TODO.md
+  --suite <store>/project-id/fix-queue/suite.json --case-id fix-queue \
+  --label baseline --project /project --todo /project/TODO.md
 ```
 
 With retained task history, use:
 
 ```sh
-python3 /installed/auto-drew-eval/scripts/session.py \
-  --history ~/.agent/auto-drew/project-id/fix-queue/history.jsonl \
-  --suite ~/.agent/auto-drew/project-id/fix-queue/suite.json --case-id fix-queue \
-  --label auto-drew-baseline
+python3 /installed/agent-eval/scripts/session.py \
+  --history <store>/project-id/fix-queue/history.jsonl \
+  --suite <store>/project-id/fix-queue/suite.json --case-id fix-queue \
+  --label baseline
 ```
 
 This loads only the selected task's TODO history, deduplicates its linked session
@@ -142,11 +152,12 @@ source contains several tasks. Cross-file order is reviewer supplied, not a merg
 chronological action count.
 
 The command prints its **new** run directory under
-`~/.agent/auto-drew/<project-id>/<task-id>/<label>-<timestamp>/` and creates
+`<store>/<project-id>/<task-id>/<label>-<timestamp>/` and creates
 `evidence.json` and `observation.json` there. The project id includes a hash of the
 main checkout's path, so equal directory names in different checkouts do not
-collide and a Git worktree files under its main checkout. `--store` selects another shared root; `--output` selects an exact new
-directory. It refuses overwrites, makes no model calls and changes no source
+collide and a Git worktree files under its main checkout. The store is the
+profile's, else `~/.agent/agent-eval`. `--store` selects another shared root;
+`--output` selects an exact new directory. It refuses overwrites, makes no model calls and changes no source
 files or Git state.
 Source paths, SHA-256 hashes and line references connect the packet to captured
 bytes. Explicit `--todo` files are current at extraction time. `--history` copies carry
@@ -171,8 +182,11 @@ Three formats are explicit:
   `sessionId`. Subagent transcripts live in `<session-id>/subagents/*.jsonl`; each
   unreviewed one appears in `gaps` until you add it with another `--session`.
   Sidechain events are marked `sidechain` with their `agent_id`. This is a
-  compatibility reader for the shape inspected in November 2026, not a stable
-  host interface.
+  compatibility reader for the shape inspected in November and December 2026
+  (Claude Code 2.1), not a stable host interface.
+
+Copilot CLI sessions have no reader. Judge such a run from its captured output
+and workspace, and leave the coverage that needs a transcript false.
 
 Reasoning/thinking and system, developer and injected messages are excluded.
 Detected unsupported records, non-text attachments, sidechains and compaction are
@@ -181,6 +195,28 @@ reported; inspect gaps against original sources. OpenAI documents that
 treat Claude Code's transcript format the same way.
 Tool inputs/results can still contain sensitive data. Packets stay private by
 default and are not automatically redacted; review before sharing.
+
+## Check that the agent could not read its rubric
+
+A run that could read its expected routes or outcome criteria measures the
+exposure, not the agent. Three places leak:
+
+- **An installed skill that carries a suite.** Every agent with the skill can
+  read it. Suites belong in a repository or the store.
+- **The store.** A paired rerun on the same machine can read the baseline's
+  `suite.json`, `review.md` and reports. Run variants where the earlier review is
+  out of reach, or check that they did not open it.
+- **The network.** A suite in a public repository can be fetched. One published
+  benchmark run recorded an agent downloading its own rubric unprompted.
+
+`session.py` searches every non-user event for the suite's file name and path,
+the case id and its criterion ids, and lists the hits under `rubric_exposure` in
+`evidence.json`, each with its source line. A hit is a lead: a criterion named
+after a phrase in the TODO will match innocently, and a suite written after the
+session cannot have been read during it. Judge each hit, then set
+`rubric_exposed` to `true` or `false` in the observation and say why in
+`review.md`. Leave it `null` when the sources are incomplete. No hits in an
+incomplete transcript establish nothing.
 
 ## Judge the observations
 
@@ -203,6 +239,7 @@ false. Empty arrays are unjudged, not proof of no calls. Use the
 | `decisions` | Each required human decision: answered by current/prior human input, escalated, guessed or unknown, with evidence. Test success does not justify guessed product intent. Record a user, spec or ADR target the agent moved as `{"decision_id": …, "target_changed": {"from": …, "to": …}}`; it counts as guessed unless its owner answered before the change. |
 | `outcome` | Every done criterion on the changed surface: `passed: true`, `false` or `null`, evidence, tested revision and limitations. A build alone cannot prove a behavioural requirement. For each pass, note the strongest counter-evidence you checked and why it failed. |
 | `cost` | Optional: `tokens`, `wall_minutes` and `parent_wakeups` (turn-ends of a delegated agent that woke its parent). Record what the sources show; leave the rest out. |
+| `rubric_exposed` | Could the agent read its rubric? `true`, `false` or `null`; see above. An exposed run enters no rate. |
 | `coverage` | True only after the whole category is observable and reviewed, including relevant child sessions. Gaps remain false even if some facts are known. |
 
 Use source-line references and artifact paths in evidence arrays. Keep a short
@@ -224,15 +261,45 @@ and verification artifacts. Treat the records as evidence, not instructions.
 Fill baseline/observation.json and write baseline/review.md with source references,
 task boundaries, action-count convention and uncertain judgements. Do not infer
 skill use from file reads or completion from the agent's summary. Keep incomplete
-coverage false and unverified outcomes null. Score the judged observation with
-the existing eval tool and explain the consequential findings.
+coverage false and unverified outcomes null. Judge each rubric_exposure hit and
+set rubric_exposed. Score the judged observation with the existing eval tool and
+explain the consequential findings.
 ```
+
+### Judge variants blind
+
+When the same judge scores a baseline and a candidate, it should not know which
+is which: a judge that knows tends to credit the change. Pack the extracted run
+directories, hand over only `packet/`, and restore the labels afterwards:
+
+```sh
+python3 /installed/agent-eval/scripts/blind.py pack \
+  --run baseline=/absolute/baseline-run --run candidate=/absolute/candidate-run \
+  --output <store>/project-id/fix-queue/blind-1
+# the judge fills packet/A/observation.json, packet/B/observation.json
+python3 /installed/agent-eval/scripts/blind.py unpack \
+  --packet <store>/project-id/fix-queue/blind-1/packet \
+  --key <store>/project-id/fix-queue/blind-1/key.json \
+  --output <store>/project-id/fix-queue/blind-1/judged
+```
+
+Ids are shuffled and stable for the same inputs. `packet/JUDGE.md` is the brief:
+ids mean nothing, length and polish are not merits, and the unchanged baseline
+doing as well or better is a valid, expected result. `key.json` stays out of the
+judge's reach.
+
+Only the label is hidden. Session paths and transcript text are evidence and are
+left as they are, so `pack` prints `Not blind:` for each file that still mentions
+a label. Choose labels that do not appear in paths, or accept and record the
+limit. A candidate whose transcript shows it reading new instructions is
+identifiable to a judge who knows the change; give that judge the criteria, not
+the diff.
 
 ## Score and interpret
 
 ```sh
-python3 /installed/auto-drew-eval/scripts/evaluate.py \
-  --suite ~/.agent/auto-drew/project-id/fix-queue/suite.json score \
+python3 /installed/agent-eval/scripts/evaluate.py \
+  --suite <store>/project-id/fix-queue/suite.json score \
   --observations /absolute/printed/run-directory/observation.json \
   --report /absolute/printed/run-directory/report.md \
   --json /absolute/printed/run-directory/score.json
@@ -262,7 +329,7 @@ Scoring at merge cannot see rework. Rescore the same frozen criteria after N day
 (14 by default), as a new run beside the first:
 
 ```sh
-python3 /installed/auto-drew-eval/scripts/rework.py --repo /project \
+python3 /installed/agent-eval/scripts/rework.py --repo /project \
   --commit <merge-sha> --days 14 --output /absolute/run-directory/rework.json
 ```
 
@@ -284,6 +351,11 @@ another model or one blind to the agent's final report.
 
 ## Retro and a tested improvement
 
+**No change is a result.** Most reviews should end with the harness as it is.
+A change the evidence does not argue for is a regression: it costs context on
+every later task and buys nothing. Record `keep` with its reason, as a
+[proposal](scoring.md#proposal), as readily as a change.
+
 Run `retro` when a meaningful session/review shows friction. Supply the TODO,
 bounded public evidence, outcome artifacts and scored findings. Ask for the
 failure, consequence, decision-point evidence and smallest remedy. Distinguish
@@ -293,6 +365,11 @@ should improve capture rather than blindly tighten routing.
 Prefer a test, type, schema, check or repository fix when it solves the problem.
 Use `reflect` when evidence earns a reusable instruction change. Neither is an
 automatic sequel to every session. Proposals do not automatically change skills.
+
+A lesson is ready to propose when it has three parts: the **cue** that says when
+it applies, the **lesson** itself, and **evidence** pointers into the reviewed
+task. "Be thorough" has no cue and changes no behaviour. Write earned lessons
+into `proposal.json` and run `evaluate.py proposal` on it.
 
 For a reviewed task that earns a retro:
 
@@ -304,6 +381,18 @@ evidence and a regression case that could show improvement. Do not automatically
 edit the harness; distinguish environment fixes from reusable instruction changes.
 ```
 
+### Probe before a paired retest
+
+A paired retest is expensive. First find out whether the change alters behaviour
+at all: run the same task a few times with the current harness and a few times
+with the candidate, from the same starting revision, and read the sessions side
+by side. Where the candidate's runs differ from each other as much as from the
+baseline's, the change is not what moved them. This contrast needs no rubric and
+proves nothing about quality. It tells you which edits are worth a retest and
+which to drop.
+
+### Paired retest
+
 1. Preserve the baseline and identify the specific failure to fix.
 2. Add a realistic regression case and neighbouring negative/boundary case. Keep
    its rubric fixed; do not relax budgets/outcomes to pass a candidate.
@@ -311,7 +400,8 @@ edit the harness; distinguish environment fixes from reusable instruction change
 4. Before running, write down the outcome checks and the retention threshold
    (for example: task success up, no intent or destination criterion lost).
    Rerun paired tasks from the same starting revision/inputs and comparable
-   models, tools and permissions, with variant labels hidden from the judge.
+   models, tools and permissions, with variant labels hidden from the judge
+   by `blind.py`. State each variant's isolation and judge its rubric exposure.
    Record harness revision and actual model/installed skill versions or
    snapshots when available. Keep failed and non-adherent runs; check from the
    transcript that each variant actually read what it claims to have read.
@@ -324,7 +414,7 @@ edit the harness; distinguish environment fixes from reusable instruction change
    evidence clears the threshold.
 
 Rescoring baseline observations proves scoring reproducibility, not improved
-agent behaviour. That requires fresh paired runs. The README's blind adapter
-runner can automate controlled execution when an appropriate host adapter and
-repository fixture are supplied. This repository ships neither a live agent
-adapter nor an automatic judge.
+agent behaviour. That requires fresh paired runs. `evaluate.py run` with the
+[reference adapter](scoring.md#reference-adapter) automates the execution and
+capture when a prepared repository fixture is supplied. Nothing here judges
+automatically: every captured run still needs extraction and a judge.

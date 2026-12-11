@@ -2,11 +2,13 @@ import importlib.util
 import unittest
 from pathlib import Path
 
-SKILL = Path(__file__).resolve().parents[3] / 'skills/engineering/auto-drew-eval'
+SKILL = Path(__file__).resolve().parents[3] / 'skills/engineering/agent-eval'
+SUITES = Path(__file__).resolve().parents[1] / 'suites'
+CATALOGUE = Path(__file__).resolve().parents[3] / 'skills/engineering/auto-drew/eval/catalogue.json'
 spec = importlib.util.spec_from_file_location('trigger_evaluate', SKILL / 'scripts/evaluate.py')
 evaluator = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(evaluator)
-routes = evaluator.load(SKILL / 'assets/ceremony.json')
+routes = evaluator.load(CATALOGUE)
 
 
 def case(name):
@@ -99,6 +101,28 @@ class TriggerCountTests(unittest.TestCase):
         self.assertEqual(report['summary']['assessed_invocations'], 1)
         self.assertEqual(report['summary']['routing_pass_rate'], 0)
         self.assertIn('| grilling | 1 | 1 | 0 | 1 | 0 | 0 | 0.000 | N/A |', evaluator.markdown(report))
+
+
+    def test_case_without_routes_counts_uncatalogued_calls_and_assesses_none(self):
+        free = {'id': 'free', 'prompt': 'Explain the subsystem.', 'outcome_criteria': ['explained']}
+        routed = case('routed')
+        calls = [{'id': 'own', 'skill': 'project-deploy-helper'}, {'id': 'how', 'skill': 'how'}]
+        suite = {'schema_version': 1, 'scenarios': [free, routed]}
+        report = evaluator.score(suite, routes, [observation('free', coverage=True, calls=calls), observation('routed', coverage=True)])
+        self.assertEqual(report['per_skill']['project-deploy-helper']['observed_invocations'], 1)
+        self.assertEqual(report['per_skill']['how']['observed_invocations'], 2)
+        self.assertEqual(report['per_skill']['how']['assessed_invocations'], 1)
+        self.assertEqual(report['summary']['routing_observed'], 1)
+        self.assertEqual(report['summary']['routing_pass_rate'], 1)
+        self.assertTrue(report['summary']['invocation_inventory_complete'])
+        self.assertEqual(report['summary']['task_success_rate'], 1)
+        with self.assertRaisesRegex(ValueError, 'Unknown skill'):
+            evaluator.score(suite, routes, [observation('routed', coverage=True, calls=calls)])
+        for broken in [{**free, 'ceremony_budget': 1}, {**free, 'composition': {}}, {**free, 'category': 'vibes'}]:
+            with self.assertRaises(ValueError, msg=broken):
+                evaluator.validate_suite({'schema_version': 1, 'scenarios': [broken]}, routes)
+        with self.assertRaisesRegex(ValueError, 'supply a capability catalogue'):
+            evaluator.validate_suite({'schema_version': 1, 'scenarios': [routed]})
 
 
 if __name__ == '__main__':

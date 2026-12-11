@@ -55,10 +55,14 @@ the routed upstream skills and their declared needs at the commits recorded in
 Upstream watch PR (`.github/workflows/upstream-watch.yml`), which does the same. This
 repository's own skills are installed unpinned and track `main`; install lines pin only
 the CLI, to `CLI_VERSION` in `setup.py`.
-`auto-drew-eval` owns the runtime eval scripts, rubric assets and reference guides;
-`evals/engineering/` contains repository tests and development dependencies.
+`agent-eval` owns the runtime eval scripts and reference guides. It is generic: keep
+bundle and project names out of it. A bundle adds its specifics through a profile,
+`<skill>/eval/profile.json`; Auto Drew's catalogue, store and review guide are in
+`skills/engineering/auto-drew/eval/`. `evals/engineering/` contains repository tests,
+development dependencies and, in `suites/`, Auto Drew's frozen suites. No installed
+skill may carry a suite: an agent under test can read every installed file.
 
 Run `python3 -m unittest discover -s evals/engineering/tests -v` and the documented
-contract eval before finishing changes. Synthetic fixture success validates the
+contract eval (`evals/engineering/README.md`) before finishing changes. Synthetic fixture success validates the
 scorer, not actual agent routing. Changes to routing need new boundary cases and
 recorded agent observations before claiming measured improvement.

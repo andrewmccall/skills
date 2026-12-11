@@ -9,13 +9,13 @@ import re
 import subprocess
 from pathlib import Path
 
-from evaluate import DEFAULT_SUITE, criterion, expand, load
+from evaluate import DEFAULT_STORE, criterion, expand, load, load_profile
 
 FORMATS = {'rollout', 'exec', 'claude'}
 
 
 def project_identity(project):
-    """Map a Git worktree to its main checkout; matches auto-drew's task.py."""
+    """Map a Git worktree to its main checkout, so every worktree of a project shares one identity."""
     project = project.expanduser().resolve()
     try:
         result = subprocess.run(['git', '-C', str(project), 'rev-parse', '--path-format=absolute',
@@ -40,7 +40,7 @@ def review_directory(project, case_id, label, store=None):
         return safe
     project = project_identity(project)
     project_id = name(project.name) + '-' + hashlib.sha256(str(project).encode()).hexdigest()[:8]
-    root = (store or Path.home() / '.agent/auto-drew').expanduser().resolve()
+    root = (store or Path.home() / DEFAULT_STORE).expanduser().resolve()
     run = name(label) + '-' + datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
     return root / project_id / name(case_id) / run
 
@@ -48,9 +48,10 @@ def review_directory(project, case_id, label, store=None):
 # Claude Code housekeeping records: harness state, API request mirrors and injected
 # context, not public conversation. Unlisted record types are reported as gaps.
 CLAUDE_METADATA = {
-    'agent-name', 'ai-title', 'api-request', 'api-request-blob', 'api-request-shape',
-    'artifact-autoreact-ledger', 'artifact-comment-monitor', 'atis-latch', 'bridge-session',
-    'custom-title', 'file-history-delta', 'file-history-snapshot', 'frame-link', 'last-prompt',
+    'agent-name', 'ai-title', 'api-request', 'api-request-blob', 'api-request-route', 'api-request-shape',
+    'artifact-autoreact-ledger', 'artifact-comment-monitor', 'atis-latch', 'bridge-session', 'cost-state',
+    'custom-title', 'data-flow-records', 'derived-from', 'file-history-delta', 'file-history-snapshot',
+    'frame-link', 'last-prompt',
     'mode', 'permission-mode', 'pr-link', 'queue-operation', 'session-owner', 'summary', 'tools-used',
 }
 CLAUDE_INJECTED = ('<system-reminder>', '<command-', '<local-command-', '<task-notification>',
@@ -299,7 +300,29 @@ def read_history(path):
             'todo_snapshots': states, 'sessions': list(sessions.values()), 'gaps': gaps}
 
 
-def prepare(paths, format, case, label, todos=(), history=None):
+def rubric_markers(case, suite_path=None):
+    """Strings an agent could only know by reading the rubric: the suite file, the case id and its criterion ids."""
+    names = [case['id'].split('::')[0], *(criterion(c)['id'] for c in case['outcome_criteria'])]
+    markers = {name for name in names if len(name) >= 8 and re.search(r'[-_]', name)}
+    if suite_path:
+        markers |= {str(suite_path.resolve()), suite_path.name}
+    return sorted(markers)
+
+
+def exposure(sources, markers, limit=40):
+    """Where rubric markers appear in the session. A hit is a lead for the judge, not a verdict."""
+    hits = []
+    for source in sources:
+        for event in source['events']:
+            if event.get('kind') == 'message' and event.get('role') == 'user':
+                continue  # The requester may name a criterion; only the agent's side can show it read the rubric.
+            text = json.dumps({k: v for k, v in event.items() if k != 'evidence'})
+            hits += [{'marker': marker, 'kind': event['kind'], 'evidence': event.get('evidence')}
+                     for marker in markers if marker in text]
+    return hits[:limit], len(hits)
+
+
+def prepare(paths, format, case, label, todos=(), history=None, suite_path=None):
     if len({p.resolve() for p in paths}) != len(paths):
         raise ValueError('Duplicate session path')
     sources = [extract(path, format) for path in paths]
@@ -343,8 +366,14 @@ def prepare(paths, format, case, label, todos=(), history=None):
     if history:
         packet['task_history'] = {k: history[k] for k in ['path', 'task_id', 'project', 'records']}
         packet['limitations'].append('A session can contain several tasks; checkpoint bounds are hints, not proof of task membership or completion.')
+    hits, total = exposure(sources, rubric_markers(case, suite_path))
+    packet['rubric_exposure'] = {'markers_found': total, 'hits': hits,
+                                 'scope': 'Rubric file names and ids found outside user messages. Judge each: a suite '
+                                          'written after the session cannot have been read during it.'}
+    if total:
+        gaps.append(f'{total} rubric marker(s) appear in the session: review rubric_exposure before judging outcomes')
     packet['gaps'] = gaps
-    observation = {'case_id': case['id'], 'label': label,
+    observation = {'case_id': case['id'], 'label': label, 'rubric_exposed': None,
                    'provenance': 'session-review:' + ','.join(s['path'] for s in sources),
                    'complete': False,
                    'coverage': {k: False for k in ['invocations', 'actions', 'questions', 'decisions']},
@@ -358,16 +387,21 @@ def main():
     parser.add_argument('--session', type=Path, action='append', default=[], help='Repeat for task continuations/child sessions, in review order')
     parser.add_argument('--format', choices=sorted(FORMATS), help='Required for explicit --session paths')
     parser.add_argument('--history', type=Path, help="One task's history.jsonl; loads its TODO versions and linked sessions")
-    parser.add_argument('--suite', type=Path, default=DEFAULT_SUITE)
+    parser.add_argument('--profile', help="Bundle or project specifics: a path, a sibling skill's name, or 'none'")
+    parser.add_argument('--suite', type=Path, help="Defaults to the profile's suite")
     parser.add_argument('--case-id', required=True)
     parser.add_argument('--label', required=True)
     parser.add_argument('--todo', type=Path, action='append', default=[])
     parser.add_argument('--project', type=Path, help='Target project identity; defaults to history project or working directory')
-    parser.add_argument('--store', type=Path, help='Artifact store; defaults to ~/.agent/auto-drew')
+    parser.add_argument('--store', type=Path, help="Artifact store; defaults to the profile's, else ~/.agent/agent-eval")
     parser.add_argument('--output', type=Path, help='Explicit new review directory, overriding the store layout; never overwritten')
     args = parser.parse_args()
     try:
-        cases = [c for c in expand(load(args.suite)) if c['id'] == args.case_id]
+        profile = load_profile(args.profile, args.project)
+        suite_path = args.suite or profile.get('suite')
+        if suite_path is None:
+            raise ValueError('Supply --suite, or a profile that names one')
+        cases = [c for c in expand(load(suite_path)) if c['id'] == args.case_id]
         if len(cases) != 1:
             raise ValueError('Case id must identify exactly one scenario in the supplied suite')
         if not args.history and not args.session:
@@ -378,10 +412,11 @@ def main():
         project = project_identity(args.project or (Path(history['project']) if history else Path.cwd()))
         if history and project != project_identity(Path(history['project'])):
             raise ValueError('Project does not match task history')
-        packet, observation = prepare(args.session, args.format, cases[0], args.label, args.todo, history)
+        packet, observation = prepare(args.session, args.format, cases[0], args.label, args.todo, history, suite_path)
         task_id = history['task_id'] if history else args.case_id
-        output = args.output.expanduser() if args.output else review_directory(project, task_id, args.label, args.store)
+        output = args.output.expanduser() if args.output else review_directory(project, task_id, args.label, args.store or profile.get('store'))
         packet['project'] = str(project)
+        packet['profile'] = profile.get('name')
         output.mkdir(parents=True, exist_ok=False)
         for name, value in [('evidence.json', packet), ('observation.json', observation)]:
             (output / name).write_text(json.dumps(value, indent=2) + '\n')
