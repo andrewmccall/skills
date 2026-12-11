@@ -728,7 +728,7 @@ def main():
             value = load(args.file)
             count = validate_proposal(value)
             print(f'Valid proposal: {"keep the current harness" if not count else f"change, {count} lessons"}'
-                  + (', retest outcomes written down beforehand' if value.get('retest') else ''))
+                  + (', with a retest threshold and an action for each result' if value.get('retest') else ''))
             return
         if args.command == 'compare':
             content = compare(load(args.baseline), load(args.candidate))

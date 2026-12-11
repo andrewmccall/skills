@@ -2,7 +2,7 @@
 
 For a normal working session, start with [Evaluate real sessions](session-review.md).
 It covers task state across sessions, public evidence extraction, task-specific
-rubrics, judging, scoring and the retro/change/retest loop. `session.py` prepares
+rubrics, judging and scoring; [improvement](improvement.md) covers what follows. `session.py` prepares
 evidence and an unjudged observation offline; reviewed coverage and outcome
 evidence are required before metrics mean anything.
 

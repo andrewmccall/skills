@@ -1,6 +1,6 @@
 ---
 name: agent-eval
-description: Evaluate saved agent sessions or compare harness and instruction versions using public evidence, frozen outcome criteria and verified results. Works for any skill bundle or project; a profile supplies its specifics. Carries its own improvement method: find consequential friction, attribute it to the layer that failed and propose only an earned change, often none. Use for session evaluation, retrospectives, harness comparison or improvement requests; skip ordinary implementation and routine completion checks.
+description: Evaluate saved agent sessions or compare harness and instruction versions using public evidence, frozen outcome criteria and verified results. Works for any skill bundle or project; a profile supplies its specifics. Carries its own improvement method, which finds consequential friction, attributes it to the layer that failed and proposes only an earned change, often none. Use for session evaluation, retrospectives, harness comparison or improvement requests; skip ordinary implementation and routine completion checks.
 ---
 
 # Agent Eval
@@ -47,9 +47,8 @@ evaluator's own activity outside the source task's observation; evaluating the
 evaluator needs its own bounded case.
 
 Read [session review](references/session-review.md) for extraction, task
-boundaries, judgement and the retro/retest loop. Read
-[scoring](references/scoring.md) for the suite and observation formats, metrics,
-adapters and comparison commands. Write a small task-specific suite in the review
+boundaries and judgement. Read [scoring](references/scoring.md) for the suite and
+observation formats, metrics, adapters and comparison commands. Write a small task-specific suite in the review
 artifacts unless the profile supplies one that matches the task. Freeze the rubric
 from the task's done criteria as first written, before reading outcomes, and keep
 it fixed across compared versions.
@@ -74,13 +73,19 @@ comparisons beside the paired runs.
   outcomes null and incomplete categories false; explain gaps in `review.md`.
 - Run [evaluate.py](scripts/evaluate.py) `validate` for the suite and `score` for
   the judged observations. Use `--strict` only for a fully judged regression gate.
-  Read outcomes and coverage before interpreting any other metric.
+  Read outcomes and coverage before interpreting any other metric. Mark a run
+  that broke for reasons outside the agent `unusable` with the reason; never fail
+  its criteria or drop it.
 - Run [rework.py](scripts/rework.py) for a rescore N days after merge (14 by
   default): it reports the task's commits whose lines later fixes rewrote.
 - Use `compare` when paired baseline/candidate reports cover the same cases and
-  comparable starting state, inputs, models and tools. Use `run` only with a real
-  adapter and repository fixtures within the authorised experiment scope: it
-  launches an agent. [adapter.py](scripts/adapter.py) is a reference adapter.
+  comparable starting state, inputs, models and tools. It refuses reports scored
+  against different suites. Read its Comparability warnings and the cases that
+  moved before any summary delta.
+- Use `run` only with a real adapter and repository fixtures within the
+  authorised experiment scope: it launches an agent. `--attempts K` repeats each
+  case. [adapter.py](scripts/adapter.py) is a reference adapter that runs the
+  agent in a workspace whose path does not reveal a measurement.
 
 ## Keep the measurement honest
 
@@ -94,6 +99,14 @@ comparisons beside the paired runs.
 - **Judge blind when comparing.** Run [blind.py](scripts/blind.py) `pack` on the
   variants' run directories, give the judge only `packet/`, then `unpack`. Its
   brief says that the unchanged baseline doing best is a valid, expected result.
+- **Probe the judge.** Add a known-good and a known-bad run to the packet with
+  `--control-pass` and `--control-fail`, and repeat a real one with
+  `--duplicate`. `unpack` writes `probes.json` and exits 1 when the judge got a
+  control wrong: do not trust that packet's scores. A difference between
+  variants no larger than the judge's own flip rate is not a finding.
+- **One run settles little.** Read the interval beside task success. A
+  difference that fits inside it, or a baseline already at 0 or 1, shows
+  nothing; repeat the cases before concluding.
 - **Calibrate.** Label results uncalibrated until the rubric has been scored
   against tasks the owner labelled.
 
@@ -126,7 +139,8 @@ Improve from evidence, not taste:
 - Record the decision as `proposal.json` and check it with `evaluate.py proposal`:
   `keep` with a reason, or `change` whose every lesson has a cue (when it
   applies), the lesson and evidence pointers. A lesson without all three is not
-  ready.
+  ready. Before a retest, write into the proposal what would count as better
+  and the action each result leads to.
 - Keep an instruction change only when a paired retest shows better outcomes;
   otherwise revert it. Objectively broken instructions, dependencies and paths
   can be fixed at once.

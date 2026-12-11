@@ -1,11 +1,12 @@
 # Evaluate real sessions
 
-**Work → retain session + TODO + verification → extract → judge → score → retro → test a change.**
+**Work → retain session + TODO + verification → extract → judge → score → decide whether anything should change.**
 
 Extraction is mechanical. Judging establishes what the observations mean. The
-scorer calculates metrics from those judgements. Retro proposes a remedy for
-observed friction; it does not replace outcome checks or automatically edit the
-harness. No extra logging call is needed for every skill invocation.
+scorer calculates metrics from those judgements. The
+[improvement step](improvement.md) proposes a remedy for observed friction, or
+none; it does not replace outcome checks or automatically edit the harness. No
+extra logging call is needed for every skill invocation.
 
 ## Keep task state across sessions
 

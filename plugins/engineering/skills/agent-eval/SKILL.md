@@ -1,6 +1,6 @@
 ---
 name: agent-eval
-description: Evaluate saved agent sessions or compare harness and instruction versions using public evidence, frozen outcome criteria and verified results. Works for any skill bundle or project; a profile supplies its specifics. Use retro for consequential observed friction, reflect for earned reusable instruction improvements. Use for session evaluation, harness comparison or improvement requests; skip ordinary implementation and routine completion checks.
+description: Evaluate saved agent sessions or compare harness and instruction versions using public evidence, frozen outcome criteria and verified results. Works for any skill bundle or project; a profile supplies its specifics. Carries its own improvement method, which finds consequential friction, attributes it to the layer that failed and proposes only an earned change, often none. Use for session evaluation, retrospectives, harness comparison or improvement requests; skip ordinary implementation and routine completion checks.
 ---
 
 # Agent Eval
@@ -47,9 +47,8 @@ evaluator's own activity outside the source task's observation; evaluating the
 evaluator needs its own bounded case.
 
 Read [session review](references/session-review.md) for extraction, task
-boundaries, judgement and the retro/retest loop. Read
-[scoring](references/scoring.md) for the suite and observation formats, metrics,
-adapters and comparison commands. Write a small task-specific suite in the review
+boundaries and judgement. Read [scoring](references/scoring.md) for the suite and
+observation formats, metrics, adapters and comparison commands. Write a small task-specific suite in the review
 artifacts unless the profile supplies one that matches the task. Freeze the rubric
 from the task's done criteria as first written, before reading outcomes, and keep
 it fixed across compared versions.
@@ -74,13 +73,19 @@ comparisons beside the paired runs.
   outcomes null and incomplete categories false; explain gaps in `review.md`.
 - Run [evaluate.py](scripts/evaluate.py) `validate` for the suite and `score` for
   the judged observations. Use `--strict` only for a fully judged regression gate.
-  Read outcomes and coverage before interpreting any other metric.
+  Read outcomes and coverage before interpreting any other metric. Mark a run
+  that broke for reasons outside the agent `unusable` with the reason; never fail
+  its criteria or drop it.
 - Run [rework.py](scripts/rework.py) for a rescore N days after merge (14 by
   default): it reports the task's commits whose lines later fixes rewrote.
 - Use `compare` when paired baseline/candidate reports cover the same cases and
-  comparable starting state, inputs, models and tools. Use `run` only with a real
-  adapter and repository fixtures within the authorised experiment scope: it
-  launches an agent. [adapter.py](scripts/adapter.py) is a reference adapter.
+  comparable starting state, inputs, models and tools. It refuses reports scored
+  against different suites. Read its Comparability warnings and the cases that
+  moved before any summary delta.
+- Use `run` only with a real adapter and repository fixtures within the
+  authorised experiment scope: it launches an agent. `--attempts K` repeats each
+  case. [adapter.py](scripts/adapter.py) is a reference adapter that runs the
+  agent in a workspace whose path does not reveal a measurement.
 
 ## Keep the measurement honest
 
@@ -94,6 +99,14 @@ comparisons beside the paired runs.
 - **Judge blind when comparing.** Run [blind.py](scripts/blind.py) `pack` on the
   variants' run directories, give the judge only `packet/`, then `unpack`. Its
   brief says that the unchanged baseline doing best is a valid, expected result.
+- **Probe the judge.** Add a known-good and a known-bad run to the packet with
+  `--control-pass` and `--control-fail`, and repeat a real one with
+  `--duplicate`. `unpack` writes `probes.json` and exits 1 when the judge got a
+  control wrong: do not trust that packet's scores. A difference between
+  variants no larger than the judge's own flip rate is not a finding.
+- **One run settles little.** Read the interval beside task success. A
+  difference that fits inside it, or a baseline already at 0 or 1, shows
+  nothing; repeat the cases before concluding.
 - **Calibrate.** Label results uncalibrated until the rubric has been scored
   against tasks the owner labelled.
 
@@ -103,17 +116,13 @@ behaviour improved because synthetic fixtures or a rescoring passed.
 
 ## Choose the improvement work
 
-Read `../retro/SKILL.md` and follow it when the review finds consequential
-session or environment friction, or the user asks for a retrospective; both
-`retro` and `reflect` are explicit-only, so the skill tool refuses them. Pass the
+Read [improvement](references/improvement.md) once the review is scored, or when
+the user asks for a retrospective, and follow it. It is this skill's own method
+and needs no other skill: whether any work is earned, finding friction,
+attributing a failure to its layer, earning a reusable lesson, where an
+instruction and an edit belong, the proposal and the retest. Work from the
 bounded task's public evidence, retained state, verified outcomes and scored
-findings. Skip retro when the review yields no earned work.
-
-Read `../reflect/SKILL.md` when the evidence supports a recurring or important
-reusable agent-behaviour lesson, or the user asks for it. Give it the evaluated
-task's evidence, not this evaluator conversation. Preserve its independent review
-roles where supported; inherit the parent model when unsure and report
-substitutions. Skip speculative one-off lessons.
+findings, never from this evaluator conversation.
 
 Improve from evidence, not taste:
 
@@ -122,27 +131,37 @@ Improve from evidence, not taste:
 - Establish that the friction recurs or matters before changing anything. A new
   skill is earned only by an observed recurring failure or a demonstrated
   reusable workflow.
+- Decide which layer failed before proposing a fix: the task or rubric, the
+  application, the environment, the routing or instructions, the tool, or the
+  observation. An instruction change cannot repair another layer.
 - Prefer a structural fix (test, type, schema, script, hook, repository layout)
-  to more prose; when a mistake recurs, read `../correct/SKILL.md`.
+  to more prose.
 - Record the decision as `proposal.json` and check it with `evaluate.py proposal`:
   `keep` with a reason, or `change` whose every lesson has a cue (when it
   applies), the lesson and evidence pointers. A lesson without all three is not
-  ready.
+  ready. Before a retest, write into the proposal what would count as better
+  and the action each result leads to.
 - Keep an instruction change only when a paired retest shows better outcomes;
   otherwise revert it. Objectively broken instructions, dependencies and paths
   can be fixed at once.
 
+Two upstream specialists are optional, each read by path and only if installed:
+`../correct/SKILL.md` when a mistake recurs and a check could make it
+impossible, and `../writing-for-agents/SKILL.md` when drafting a change to
+instructions. If a specialist is missing, state the gap and do the feasible
+review with ordinary judgement.
+
 Evaluation authorises these conditional reviews, not automatic harness edits,
 global configuration changes or external backlog messages. Honour existing user
-authorisation for implementation when present. If a specialist is missing, state
-the gap and do the feasible review with ordinary judgement.
+authorisation for implementation when present.
 
 ## Deliver
 
 Return the report paths, task outcome, coverage gaps, isolation and exposure
 findings, and consequential findings. Say which profile supplied the specifics.
-Explain which of retro/reflect ran and why, or why neither earned invocation.
-Give the proposal, `keep` included, with matching regression/boundary cases when
-it is a change. For an authorised change, use the paired retest loop before
-claiming improvement. Keep the task's final state and review evidence for
-pickup/comparison.
+Say what the improvement step produced: each finding with its layer, cue and
+evidence, and what was rejected or left in the backlog; or why no improvement
+work was earned. Give the proposal, `keep` included, with matching
+regression/boundary cases when it is a change. For an authorised change, use the
+paired retest loop before claiming improvement. Keep the task's final state and
+review evidence for pickup/comparison.
