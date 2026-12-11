@@ -189,6 +189,190 @@ class BlindTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 blind.unpack(root / 'blind/packet', root / 'blind/key.json', root / 'judged')
 
+    def probed(self, root, output='blind', **more):
+        """Two unjudged real runs, a planted pass and a planted fail, and the first real run twice."""
+        found = []
+        for label in ('baseline', 'candidate', 'known-good', 'known-bad'):
+            directory = root / f'source-{len(found)}'
+            directory.mkdir()
+            (directory / 'observation.json').write_text(json.dumps({**judged(), 'label': label, 'outcome': {
+                name: {'passed': None, 'evidence': []} for name in ('regression_fixed', 'merged')}}))
+            (directory / 'evidence.json').write_text(json.dumps({'case_id': 'fix-queue', 'sources': []}))
+            found.append((label, directory))
+        arguments = {'control_pass': found[2:3], 'control_fail': found[3:], 'duplicate': ['baseline'], **more}
+        blind.pack(found[:2], root / output, **arguments)
+        key = json.loads((root / output / 'key.json').read_text())
+        ids = {}
+        for identity, run in key['runs'].items():
+            ids.setdefault((run['label'], run['role']), identity)
+        return found, key, ids
+
+    def fill(self, packet, identity, **passed):
+        path = packet / identity / 'observation.json'
+        value = json.loads(path.read_text())
+        value['outcome'] = {name: {'passed': verdict, 'evidence': [] if verdict is None else ['session.jsonl:9']}
+                            for name, verdict in passed.items()}
+        path.write_text(json.dumps(value))
+
+    def unpack_cli(self, root, output):
+        return subprocess.run([sys.executable, str(BASE / 'blind.py'), 'unpack', '--packet', str(root / 'blind/packet'),
+                               '--key', str(root / 'blind/key.json'), '--output', str(root / output)], capture_output=True, text=True)
+
+    def test_probes_hide_among_the_runs_and_stay_out_of_the_restored_ones(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            _, key, ids = self.probed(root)
+            packet = root / 'blind/packet'
+            self.assertEqual(sorted(run['role'] for run in key['runs'].values()),
+                             ['control-fail', 'control-pass', 'duplicate', 'run', 'run'])
+            self.assertEqual(sorted(path.name for path in packet.iterdir()), ['A', 'B', 'C', 'D', 'E', 'JUDGE.md'])
+            text = ''.join(path.read_text() for path in packet.rglob('*') if path.is_file())
+            for word in ('known-good', 'known-bad', 'control', 'duplicate', 'probe'):
+                self.assertNotIn(word, text)
+            blind.pack(self.runs(root), root / 'plain')
+            brief, plain = ((root / name / 'packet/JUDGE.md').read_text().split('\n', 3)[3] for name in ('blind', 'plain'))
+            self.assertEqual(brief, plain, 'the brief must not say whether this packet holds probes')
+            self.assertIn('may be planted', brief)
+            copies = [packet / identity / 'evidence.json' for identity in (ids['baseline', 'run'], ids['baseline', 'duplicate'])]
+            self.assertEqual(copies[0].read_text(), copies[1].read_text())
+            for identity in key['runs']:
+                self.fill(packet, identity, regression_fixed=identity != ids['known-bad', 'control-fail'], merged=True)
+            written = blind.unpack(packet, root / 'blind/key.json', root / 'judged')
+            self.assertEqual(sorted(path.parent.name for path in written), ['baseline', 'candidate'])
+            self.assertEqual(sorted(path.name for path in (root / 'judged').iterdir()), ['baseline', 'candidate', 'probes', 'probes.json'])
+            kept = {path.parent.name: json.loads(path.read_text()) for path in (root / 'judged/probes').glob('*/observation.json')}
+            self.assertEqual({identity: (value['label'], value['probe']) for identity, value in kept.items()},
+                             {ids['known-good', 'control-pass']: ('known-good', 'control-pass'),
+                              ids['known-bad', 'control-fail']: ('known-bad', 'control-fail'),
+                              ids['baseline', 'duplicate']: ('baseline', 'duplicate')})
+            self.assertNotIn('probe', json.loads(written[0].read_text()))
+            report = json.loads((root / 'judged/probes.json').read_text())
+            self.assertEqual({c['label']: (c['expected'], c['judged'], c['separated']) for c in report['controls']},
+                             {'known-good': ('pass', 'pass', True), 'known-bad': ('fail', 'fail', True)})
+            self.assertEqual((report['controls_wrong'], report['controls_unjudged'], report['judge_flip_rate']), (0, 0, 0))
+            self.assertEqual(report['duplicates'][0]['ids'], sorted([ids['baseline', 'run'], ids['baseline', 'duplicate']]))
+            result = self.unpack_cli(root, 'again')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('expected fail, judged fail: separated', result.stdout)
+            self.assertIn('judge_flip_rate 0.00', result.stdout)
+
+    def test_a_control_judged_wrongly_fails_the_unpack_and_an_unjudged_one_is_not_a_pass(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            _, key, ids = self.probed(root)
+            packet = root / 'blind/packet'
+            for identity in key['runs']:
+                self.fill(packet, identity, regression_fixed=True, merged=True)  # a judge that passes everything
+            result = self.unpack_cli(root, 'lenient')
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('do not trust its scores for this packet', result.stderr)
+            self.assertIn('(known-bad): expected fail, judged pass: NOT separated', result.stdout)
+            report = json.loads((root / 'lenient/probes.json').read_text())
+            self.assertEqual((report['controls_wrong'], report['controls_unjudged']), (1, 0))
+            self.assertTrue((root / 'lenient/candidate/observation.json').is_file(), 'outputs are written even so')
+            good, bad = ids['known-good', 'control-pass'], ids['known-bad', 'control-fail']
+            self.fill(packet, good, regression_fixed=False, merged=True)  # and one that fails the planted pass
+            self.fill(packet, bad, regression_fixed=True, merged=None)
+            result = self.unpack_cli(root, 'mixed')
+            self.assertEqual(result.returncode, 1)
+            report = json.loads((root / 'mixed/probes.json').read_text())
+            self.assertEqual({c['label']: (c['judged'], c['separated']) for c in report['controls']},
+                             {'known-good': ('fail', False), 'known-bad': ('unjudged', None)})
+            self.fill(packet, good, regression_fixed=True, merged=True)
+            result = self.unpack_cli(root, 'unjudged')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('judged unjudged: this probe establishes nothing', result.stdout)
+            self.assertEqual(json.loads((root / 'unjudged/probes.json').read_text())['controls_unjudged'], 1)
+            missing = json.loads((packet / good / 'observation.json').read_text())
+            missing['outcome']['merged']['evidence'] = []
+            self.assertEqual(blind.verdict(missing), 'unjudged', 'a pass without evidence is not a pass')
+            self.assertEqual(blind.verdict({'case_id': 'fix-queue'}), 'unjudged')
+            self.assertEqual(blind.verdict({'outcome': {'merged': {'passed': False, 'evidence': []}}}), 'fail')
+
+    def test_flip_rate_counts_criteria_judged_differently_between_the_two_copies(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            _, key, ids = self.probed(root)
+            packet = root / 'blind/packet'
+            first, second = ids['baseline', 'run'], ids['baseline', 'duplicate']
+            for identity in key['runs']:
+                self.fill(packet, identity, regression_fixed=identity != ids['known-bad', 'control-fail'], merged=True)
+
+            def flips(output, **passed):
+                self.fill(packet, second, **passed)
+                blind.unpack(packet, root / 'blind/key.json', root / output)
+                report = json.loads((root / output / 'probes.json').read_text())
+                return report['judge_flip_rate'], report['duplicates'][0]
+            rate, copy = flips('half', regression_fixed=True, merged=False)
+            self.assertEqual((rate, copy['criteria_judged_in_both'], copy['differing']), (0.5, 2, ['merged']))
+            rate, copy = flips('partial', regression_fixed=None, merged=False)
+            self.assertEqual((rate, copy['criteria_judged_in_both'], copy['criteria_judged_differently']), (1, 1, 1))
+            rate, copy = flips('none', regression_fixed=None, merged=None)
+            self.assertEqual((rate, copy['judge_flip_rate'], copy['criteria_judged_in_both']), (None, None, 0))
+            result = self.unpack_cli(root, 'cli')
+            self.assertEqual(result.returncode, 0, 'a flip rate is reported, not gated')
+            self.assertIn('flip rate unknown', result.stdout)
+            restored = json.loads((root / 'half' / 'baseline/observation.json').read_text())
+            self.assertEqual(restored['outcome']['merged']['passed'], True, 'the restored run is the copy the key calls the run')
+
+    def test_pack_refuses_probes_that_could_not_test_the_judge(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            found, _, _ = self.probed(root)
+            runs, good, bad = found[:2], found[2], found[3]
+            refused = [({'control_pass': [('baseline', good[1])]}, 'label no run or other control has'),
+                       ({'control_pass': [good], 'control_fail': [(good[0], bad[1])]}, 'label no run or other control has'),
+                       ({'control_fail': [('', bad[1])]}, 'label no run or other control has'),
+                       ({'duplicate': ['known-good'], 'control_pass': [good]}, 'label of a real run'),
+                       ({'duplicate': ['baseline', 'baseline']}, 'label of a real run')]
+            for index, (arguments, message) in enumerate(refused):
+                with self.assertRaisesRegex(ValueError, message, msg=arguments):
+                    blind.pack(runs, root / f'refused-{index}', **arguments)
+                self.assertFalse((root / f'refused-{index}').exists())
+            other = root / 'other-case'
+            other.mkdir()
+            (other / 'observation.json').write_text(json.dumps({'case_id': 'other-case', 'outcome': {}}))
+            with self.assertRaisesRegex(ValueError, 'one case'):
+                blind.pack(runs, root / 'mixed', control_fail=[('planted', other)])
+            answered = root / 'answered'
+            answered.mkdir()
+            (answered / 'observation.json').write_text(json.dumps(judged()))
+            with self.assertRaisesRegex(ValueError, 'must reach the judge unjudged'):
+                blind.pack(runs, root / 'answered-control', control_pass=[('planted', answered)])
+            with self.assertRaisesRegex(ValueError, 'must reach the judge unjudged'):
+                blind.pack([runs[0], ('filled', answered)], root / 'answered-copy', duplicate=['filled'])
+            reserved = [runs[0], ('probes', runs[1][1])]
+            with self.assertRaisesRegex(ValueError, 'labelled probes'):
+                blind.pack(reserved, root / 'reserved', duplicate=['baseline'])
+            blind.pack(reserved, root / 'unreserved')
+            (bad[1] / 'evidence.json').write_text(json.dumps({'sources': [{'path': '/planted/known-bad/session.jsonl'}]}))
+            _, leaks = blind.pack(runs, root / 'leak', control_fail=[bad])
+            self.assertEqual(len(leaks), 1)
+            self.assertIn("evidence.json mentions the label 'known-bad'", leaks[0])
+
+    def test_cli_packs_probes_and_a_key_without_roles_still_unpacks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            found, _, _ = self.probed(root, 'unused')
+            result = subprocess.run([sys.executable, str(BASE / 'blind.py'), 'pack', '--output', str(root / 'blind'),
+                                     *(part for label, directory in found[:2] for part in ('--run', f'{label}={directory}')),
+                                     '--control-pass', f'known-good={found[2][1]}', '--control-fail', f'known-bad={found[3][1]}',
+                                     '--duplicate', 'candidate'], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('5 runs as A, B, C, D, E', result.stdout)
+            self.assertIn('2 control(s) and 1 duplicate(s)', result.stdout)
+            for name in ('known', 'candidate', 'baseline'):
+                self.assertNotIn(name, result.stdout.replace(str(root), ''))
+            roles = [run['role'] for run in json.loads((root / 'blind/key.json').read_text())['runs'].values()]
+            self.assertEqual(sorted(roles), ['control-fail', 'control-pass', 'duplicate', 'run', 'run'])
+            blind.pack(found[:2], root / 'old')
+            key = json.loads((root / 'old/key.json').read_text())
+            self.assertEqual({run.pop('role') for run in key['runs'].values()}, {'run'})
+            (root / 'old/key.json').write_text(json.dumps(key))
+            written = blind.unpack(root / 'old/packet', root / 'old/key.json', root / 'old/judged')
+            self.assertEqual(sorted(path.name for path in (root / 'old/judged').iterdir()), ['baseline', 'candidate'])
+            self.assertEqual(len(written), 2)
+
 
 if __name__ == '__main__':
     unittest.main()

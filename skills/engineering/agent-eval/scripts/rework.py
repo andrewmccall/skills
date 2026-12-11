@@ -3,6 +3,10 @@
 
 Blames the lines every later fix commit changed (at the fix's first parent) and
 attributes them to the first-parent commit that introduced them. Read-only.
+
+The repository may have been written by the agent under review, so its Git
+configuration is treated as hostile: every call turns off the settings that make
+git run a program the repository names.
 """
 import argparse
 import collections
@@ -17,8 +21,14 @@ FIX = r'^(fix|perf)(\([^)]*\))?!?:'
 EXCLUDE = r'(\.md$|^docs/|CHANGELOG|(^|/)package-lock\.json$|\.lock$|go\.sum$|\.snap$)'
 
 
+# Repository configuration can name programs for git to run: a file-system monitor, hooks,
+# a signature verifier, and (per attribute) an external diff or text converter.
+SAFE = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'log.showSignature=false']
+PLAIN = ['--no-ext-diff', '--no-textconv']  # for commands that produce a diff or a blame
+
+
 def git(repo, *args):
-    return subprocess.run(['git', '-C', str(repo), *args], capture_output=True, text=True, check=True).stdout
+    return subprocess.run(['git', '-C', str(repo), *SAFE, *args], capture_output=True, text=True, check=True).stdout
 
 
 def first_parent_log(repo, ref):
@@ -32,7 +42,7 @@ def first_parent_log(repo, ref):
 def changed_lines(repo, fix, exclude):
     """(path, start, count) of lines the fix removed or replaced, in its first parent."""
     file = None
-    for line in git(repo, 'diff', '-U0', '-M', '--no-color', fix + '^', fix).splitlines():
+    for line in git(repo, 'diff', *PLAIN, '-U0', '-M', '--no-color', fix + '^', fix).splitlines():
         if line.startswith('--- '):
             file = line[6:] if line.startswith('--- a/') else None
         match = re.match(r'@@ -(\d+)(?:,(\d+))? ', line)
@@ -66,7 +76,7 @@ def rework(repo, days, ref='HEAD', targets=None, since=None, fix_pattern=FIX, ex
         if not span or not span[0] < fix['at'] <= span[1] or not re.match(fix_pattern, fix['subject']):
             continue
         for file, start, count in changed_lines(repo, fix['hash'], exclude):
-            blame = git(repo, 'blame', '--first-parent', '-l', '-s', '-L', f'{start},+{count}',
+            blame = git(repo, 'blame', *PLAIN, '--first-parent', '-l', '-s', '-L', f'{start},+{count}',
                         fix['hash'] + '^', '--', file)
             for line in blame.splitlines():
                 origin = line.split()[0].lstrip('^')

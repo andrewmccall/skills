@@ -160,7 +160,12 @@ profile's, else `~/.agent/agent-eval`. `--store` selects another shared root;
 `--output` selects an exact new directory. It refuses overwrites, makes no model calls and changes no source
 files or Git state.
 Source paths, SHA-256 hashes and line references connect the packet to captured
-bytes. Explicit `--todo` files are current at extraction time. `--history` copies carry
+bytes. `evidence.json` also records `suite_sha256`, the hash of the suite file the
+case came from, so a later reader can show the rubric did not change between
+compared runs, and `models`, the sorted distinct model names the sources carry (on
+Claude Code assistant records and Codex rollout turn context; `exec` streams name
+none). `models` is what the records say, not a verified identity, and an empty
+list means unrecorded. Explicit `--todo` files are current at extraction time. `--history` copies carry
 their original checkpoint times; neither recovers unrecorded intermediate state.
 Extract after a session stops writing, or retain a stable copy.
 
@@ -217,6 +222,13 @@ session cannot have been read during it. Judge each hit, then set
 `rubric_exposed` to `true` or `false` in the observation and say why in
 `review.md`. Leave it `null` when the sources are incomplete. No hits in an
 incomplete transcript establish nothing.
+
+Knowing it is being measured changes an agent's behaviour even when it cannot
+read the rubric. For runs you launch, the
+[reference adapter](scoring.md#reference-adapter) keeps the measurement out of
+the agent's working path, and the
+[isolation pilot](scoring.md#pilot-the-isolation-first) asks the isolated agent
+what it can see before the full run.
 
 ## Judge the observations
 
@@ -295,6 +307,52 @@ limit. A candidate whose transcript shows it reading new instructions is
 identifiable to a judge who knows the change; give that judge the criteria, not
 the diff.
 
+#### Probe the judge
+
+A judge that cannot tell a good run from a bad one makes every score it gives
+meaningless, and from the scores alone that looks exactly like "no difference
+between the variants". Plant runs whose answer you know in the same packet:
+
+```sh
+python3 /installed/agent-eval/scripts/blind.py pack \
+  --run baseline=/absolute/baseline-run --run candidate=/absolute/candidate-run \
+  --control-pass verified=/absolute/known-good-run \
+  --control-fail untouched=/absolute/known-bad-run \
+  --duplicate baseline \
+  --output <store>/project-id/fix-queue/blind-2
+```
+
+- `--control-pass` and `--control-fail` (repeatable) add runs of the same case
+  whose correct verdict is known: for a pass, a run the owner has verified; for a
+  fail, a known-bad attempt or a session that stopped before the work. Extract
+  them with `session.py` like any other run, so nothing in their shape marks them.
+- `--duplicate LABEL` (repeatable) puts that real run in the packet twice.
+
+Probes are shuffled in under ordinary ids and `key.json` records each id's role
+(`run`, `control-pass`, `control-fail` or `duplicate`). Every brief, with or
+without probes, tells the judge that runs may be repeated or planted and that
+none is marked. `pack` refuses a control or duplicated run whose observation is
+already judged, and applies the `Not blind:` check to control labels too. A
+duplicate's evidence is identical to its original's, so a judge that compares
+runs can spot it: the flip rate it yields is a lower bound.
+
+`unpack` restores the real runs as before, writes each probe's judged observation
+to `probes/<id>/observation.json` (marked with a `probe` field: never score
+these) and the findings to `probes.json`:
+
+- Per control: the `expected` and the `judged` verdict and whether the judge
+  `separated` it. The verdict is `pass` when every criterion is true with
+  evidence, `fail` when any criterion is false, otherwise `unjudged`. An unjudged
+  control establishes nothing and is reported as such, never as a pass.
+- Per duplicate and pooled: `judge_flip_rate`, the criteria judged differently
+  between the two copies over the criteria judged in both. It is reported, not
+  gated. A difference between variants no larger than the judge's own flip rate
+  is not a finding.
+
+`unpack` prints these and exits 1 when a control was judged wrongly. Everything
+is still written, but that judge's scores for the packet should not be trusted:
+fix the rubric or change the judge, and judge again.
+
 ## Score and interpret
 
 ```sh
@@ -348,6 +406,12 @@ as quality, score a calibration set of about ten tasks the owner has labelled,
 including known-bad ones, and report agreement by criterion kind. Until then,
 label results uncalibrated. On a contested criterion, add a second judge from
 another model or one blind to the agent's final report.
+
+The [judge probes](#probe-the-judge) are a cheaper, narrower check made on every
+packet: controls show whether this judge separates an obvious pass from an
+obvious fail on this case, and the flip rate shows how far it agrees with itself.
+Passing them does not calibrate a rubric; failing them means the packet's scores
+are not worth calibrating.
 
 ## Retro and a tested improvement
 
