@@ -85,13 +85,77 @@ class AdapterTests(unittest.TestCase):
         observation = adapter.run(REQUEST, 'claude-code', self.root / 'a', None, binary, claude_config=self.root / 'none')
         self.assertEqual(len(observation['capture']['gaps']), 2)
         self.assertIsNone(observation['capture']['session'])
-        observation = adapter.run(REQUEST, 'github-copilot', self.root / 'b', None, self.stub('print("{}")\n'))
-        self.assertIn('no reader for Copilot CLI', observation['capture']['gaps'][0])
-        self.assertIsNone(observation['capture']['session_format'])
+        self.assertNotIn('unusable', observation, "a non-zero exit may be the agent's own failure")
         slow = self.stub('import time\ntime.sleep(5)\n')
         observation = adapter.run(REQUEST, 'codex', self.root / 'c', None, slow, timeout=0.5)
         self.assertIn('timed out', observation['capture']['gaps'][0])
         self.assertEqual(len(observation['capture']['gaps']), 1)
+        self.assertEqual(observation['unusable'], 'timeout')
+        self.assertEqual(json.loads((self.root / 'c' / adapter.case_directory('fix/queue') / 'observation.json').read_text()), observation)
+
+    COPILOT = [{'type': 'session.start', 'data': {'sessionId': 'SID', 'copilotVersion': '1.0.0', 'selectedModel': 'model-x', 'context': {'cwd': '/w'}},
+                'id': 'e1', 'timestamp': '2026-12-01T00:00:00.000Z', 'parentId': None},
+               {'type': 'system.message', 'data': {'role': 'system', 'content': 'PRIVATE'}, 'id': 'e2', 'timestamp': '2026-12-01T00:00:01.000Z', 'parentId': 'e1'},
+               {'type': 'user.message', 'data': {'content': 'Fix the retry bug.', 'transformedContent': 'PRIVATE'},
+                'id': 'e3', 'timestamp': '2026-12-01T00:00:02.000Z', 'parentId': 'e2'},
+               {'type': 'assistant.message', 'data': {'messageId': 'm1', 'content': 'Fixed.', 'toolRequests': [], 'model': 'model-x'},
+                'id': 'e4', 'timestamp': '2026-12-01T00:00:03.000Z', 'parentId': 'e3'}]
+    RESULT = {'type': 'result', 'timestamp': '2026-12-01T00:00:04.000Z', 'sessionId': 'SID', 'exitCode': 0, 'usage': {}}
+
+    def copilot_stub(self, home, saved=None, printed=None, tail=''):
+        """A stand-in copilot: saves `saved` as its event log under the session id it was given and prints `printed`."""
+        lines = lambda rows: '\n'.join(json.dumps(row) for row in rows)
+        body = 'sid = sys.argv[sys.argv.index("--session-id") + 1]\n'
+        if saved is not None:
+            body += (f'log = pathlib.Path({str(home)!r}) / "session-state" / sid / "events.jsonl"\nlog.parent.mkdir(parents=True)\n'
+                     f'log.write_text({lines(saved)!r}.replace("SID", sid) + "\\n")\n')
+        return self.stub(body + f'print({lines(printed or [self.RESULT])!r}.replace("SID", sid))\n' + tail)
+
+    def test_copilot_run_copies_the_saved_event_log_by_session_id(self):
+        home = self.root / 'copilot-home'
+        observation = adapter.run(REQUEST, 'github-copilot', self.root / 'run', None, self.copilot_stub(home, saved=self.COPILOT),
+                                  copilot_home=home)
+        called = json.loads((Path(observation['capture']['workspace']) / 'called.json').read_text())
+        self.assertEqual(called['argv'][:5], ['-p', 'Fix the retry bug.', '--output-format', 'json', '--session-id'])
+        self.assertEqual((observation['capture']['session_format'], observation['capture']['gaps']), ('copilot', []))
+        self.assertNotIn('unusable', observation)
+        source = session.extract(Path(observation['capture']['session']), 'copilot')
+        self.assertEqual(source['events'][0]['id'], called['argv'][5])
+        self.assertEqual([(e['kind'], e.get('text')) for e in source['events'][1:]],
+                         [('message', 'Fix the retry bug.'), ('message', 'Fixed.')])
+        self.assertNotIn('PRIVATE', json.dumps(source))
+        with patch.dict(os.environ, {'COPILOT_HOME': str(home)}):
+            self.assertEqual(adapter.copilot_log('abc'), home / 'session-state/abc/events.jsonl')
+        with patch.dict(os.environ, {'COPILOT_HOME': ''}), patch.object(Path, 'home', return_value=self.root):
+            self.assertEqual(adapter.copilot_log('abc'), self.root / '.copilot/session-state/abc/events.jsonl')
+
+    def test_copilot_run_falls_back_to_its_output_and_no_records_is_a_gap_not_a_session(self):
+        home = self.root / 'copilot-home'
+        printed = adapter.run(REQUEST, 'github-copilot', self.root / 'a', None,
+                              self.copilot_stub(home, printed=[*self.COPILOT, self.RESULT]), copilot_home=home)['capture']
+        self.assertEqual(printed['session_format'], 'copilot')
+        self.assertEqual(len(printed['gaps']), 1)
+        self.assertIn('No saved Copilot CLI event log', printed['gaps'][0])
+        self.assertEqual(len(session.extract(Path(printed['session']), 'copilot')['events']), 3)
+        # What a run without credentials prints: the closing result line and nothing else.
+        for name, stub in [('b', self.copilot_stub(home)), ('c', self.copilot_stub(home, saved=[])), ('d', self.stub('print("{}")\n'))]:
+            empty = adapter.run(REQUEST, 'github-copilot', self.root / name, None, stub, copilot_home=home)['capture']
+            self.assertEqual((empty['session'], empty['session_format']), (None, None), name)
+            self.assertEqual(len(empty['gaps']), 1)
+            self.assertIn('No Copilot CLI session records', empty['gaps'][0])
+            self.assertFalse((self.root / name / adapter.case_directory('fix/queue') / 'session.jsonl').exists())
+        self.assertEqual(adapter.copilot_records('not json\n[1]\n{"type": 3}\n' + json.dumps(self.RESULT)), 0)
+        slow = self.copilot_stub(home, saved=self.COPILOT, tail='import time\ntime.sleep(5)\n')
+        late = adapter.run(REQUEST, 'github-copilot', self.root / 'e', None, slow, timeout=1.5, copilot_home=home)
+        self.assertEqual((late['unusable'], late['capture']['session_format']), ('timeout', 'copilot'), 'the saved log outlives a timeout')
+
+    def test_cli_takes_the_copilot_home(self):
+        home = self.root / 'copilot-home'
+        result = subprocess.run([sys.executable, str(BASE / 'adapter.py'), '--host', 'github-copilot', '--artifacts', str(self.root / 'run'),
+                                 '--bin', self.copilot_stub(home, saved=self.COPILOT), '--copilot-home', str(home)],
+                                input=json.dumps(REQUEST), capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['capture']['session_format'], 'copilot')
 
     def test_workspace_holding_the_eval_skill_or_a_rubric_is_refused(self):
         (self.fixture / '.claude/skills/agent-eval').mkdir(parents=True)
@@ -145,8 +209,10 @@ class AdapterTests(unittest.TestCase):
         (self.fixture / 'suite.json').write_text(json.dumps({'scenarios': [{'outcome_criteria': ['x']}]}))
         with self.assertRaises(ValueError):
             adapter.run(REQUEST, 'codex', self.root / 'a', self.fixture, self.stub('print()\n'), workspace_root=work)
-        with self.assertRaises(OSError):
-            adapter.run(REQUEST, 'codex', self.root / 'b', None, str(self.root / 'no-such-cli'), workspace_root=work)
+        observation = adapter.run(REQUEST, 'codex', self.root / 'b', None, str(self.root / 'no-such-cli'), workspace_root=work)
+        self.assertEqual(observation['unusable'], 'adapter_error')
+        self.assertIn('could not be launched', observation['capture']['gaps'][0])
+        self.assertIsNone(observation['capture']['session'])
         self.assertEqual(list(work.iterdir()), [])
 
     def test_capture_records_the_cli_version_and_a_digest_of_the_starting_files(self):
@@ -223,6 +289,29 @@ class AdapterTests(unittest.TestCase):
         summary = evaluate.score(suite, None, [observation])['summary']
         self.assertIsNone(summary['task_success_rate'])
         self.assertEqual(summary['wall_minutes_observed'], 1)
+
+    def test_runner_repeats_reach_the_adapter_and_each_attempt_is_its_own_run(self):
+        binary = self.stub('print(json.dumps({"type": "thread.started", "thread_id": "t"}))\n')
+        suite = {'schema_version': 1, 'scenarios': [{'id': 'fix/queue', 'prompt': 'Fix the retry bug.', 'outcome_criteria': ['fixed']}]}
+        (self.root / 'suite.json').write_text(json.dumps(suite))
+        command = f'{sys.executable} {BASE / "adapter.py"} --host codex --artifacts {self.root / "run"} --bin {binary} --fixture {self.fixture}'
+        result = subprocess.run([sys.executable, str(BASE / 'evaluate.py'), '--profile', 'none', '--suite', str(self.root / 'suite.json'), 'run',
+                                 '--adapter', command, '--label', 'x', '--isolation', 'stub host', '--attempts', '2',
+                                 '--output', str(self.root / 'observations.jsonl')], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        observations = evaluate.read_observations(self.root / 'observations.jsonl')
+        self.assertEqual([o['attempt'] for o in observations], [1, 2])
+        directory = adapter.case_directory('fix/queue')
+        self.assertEqual([Path(o['capture']['workspace']).parent.name for o in observations], [f'{directory}-1', f'{directory}-2'])
+        self.assertEqual(len({o['capture']['fixture_sha256'] for o in observations}), 1, 'both attempts started from the same files')
+        self.assertTrue(all(Path(o['capture']['session']).is_file() and 'unusable' not in o for o in observations))
+        summary = evaluate.score(suite, None, observations)['summary']
+        self.assertEqual((summary['observed_runs'], summary['observed_cases'], summary['unusable_runs']), (2, 1, 0))
+        gone = f'{sys.executable} {BASE / "adapter.py"} --host codex --artifacts {self.root / "gone"} --bin {self.root / "no-such-cli"}'
+        evaluate.run_adapter(suite, gone, self.root / 'gone.jsonl', 'x', 30, 'stub host')
+        failed = evaluate.read_observations(self.root / 'gone.jsonl')
+        self.assertEqual(failed[0]['unusable'], 'adapter_error')
+        self.assertEqual(evaluate.score(suite, None, failed)['summary']['unusable_runs'], 1)
 
 
 if __name__ == '__main__':
