@@ -257,9 +257,11 @@ session; pick the matching goal, preserve uncleared files and use a separate tas
 ID for unrelated work. Auto Drew updates/checkpoints at useful work boundaries.
 Its `task.py` retains versions and session links under `~/.agent/auto-drew/`;
 `agent-eval` imports the selected task with `session.py --history <path>`.
-Both scripts read Codex sessions (`--format rollout` or `exec`) and Claude Code
-transcripts (`--format claude`). Copilot CLI sessions have no reader. Missing old checkpoints or session files remain
-explicit coverage gaps.
+Both scripts read Codex sessions (`--format rollout` or `exec`), Claude Code
+transcripts (`--format claude`) and Copilot CLI event logs (`--format copilot`).
+The Copilot reader follows files Copilot CLI 1.0.125 wrote in its offline mode in
+December 2026 and has not been run with a hosted model. Missing old checkpoints
+or session files remain explicit coverage gaps.
 Use saved sessions for detailed history and Git references for recoverable code;
 the TODO alone cannot recreate every action or earlier dirty code.
 

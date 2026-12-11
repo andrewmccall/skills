@@ -54,6 +54,10 @@ def session_identity(path, format):
         elif format == 'claude' and 'sessionId' in row:
             # Claude Code: every transcript record carries sessionId (subagent files carry the parent's).
             identity = row.get('sessionId')
+        elif format == 'copilot' and row.get('type') == 'session.start':
+            # Copilot CLI: the event log opens with session.start, whose data names the session.
+            data = row.get('data')
+            identity = data.get('sessionId') if isinstance(data, dict) else None
         else:
             continue
         if not isinstance(identity, str) or not identity.strip():
@@ -120,7 +124,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--todo', type=Path, required=True)
     parser.add_argument('--session', type=Path, required=True)
-    parser.add_argument('--format', choices=['rollout', 'exec', 'claude'], default='rollout')
+    parser.add_argument('--format', choices=['rollout', 'exec', 'claude', 'copilot'], default='rollout')
     parser.add_argument('--project', type=Path, default=Path.cwd())
     parser.add_argument('--task-id', required=True)
     parser.add_argument('--reason', required=True)

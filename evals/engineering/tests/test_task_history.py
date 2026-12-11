@@ -74,6 +74,22 @@ class TaskHistoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             task.session_identity(empty, 'claude')
 
+    def test_copilot_session_identity_links_and_reloads(self):
+        raw = self.root / 'events.jsonl'
+        raw.write_text('{"type":"session.start","data":{"sessionId":"copilot-id","copilotVersion":"1.0.0"},"id":"a","parentId":null}\n'
+                       '{"type":"user.message","data":{"content":"Go"},"id":"b","parentId":"a"}\n')
+        result = task.checkpoint(self.todo, raw, 'copilot', self.project, 'behaviour', 'Started', self.store)
+        self.assertEqual(result['session_id'], 'copilot-id')
+        self.assertIn('(copilot)', self.todo.read_text())
+        packet, _ = prepare([], None, CASE, 'test', history=read_history(Path(result['history'])))
+        self.assertEqual(packet['sources'][0]['format'], 'copilot')
+        self.assertEqual(packet['gaps'], [])
+        for text in ('{"type":"user.message","data":{"content":"Go"}}\n', '{"type":"session.start","data":{}}\n'):
+            bad = self.root / 'bad.jsonl'
+            bad.write_text(text)
+            with self.assertRaises(ValueError):
+                task.session_identity(bad, 'copilot')
+
     def test_several_tasks_share_session_without_merging_or_clearing_todos(self):
         old = self.checkpoint()
         old_bytes = self.todo.read_bytes()

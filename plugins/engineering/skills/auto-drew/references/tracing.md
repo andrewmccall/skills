@@ -9,18 +9,18 @@ python3 /installed/auto-drew/scripts/task.py \
   --reason 'Verified retry behaviour; remaining failure case recorded'
 ```
 
-`--format` is `rollout` (Codex saved session), `exec` (`codex exec --json`) or
-`claude` (Claude Code transcript). Use only a session path the host gave you;
+`--format` is `rollout` (Codex saved session), `exec` (`codex exec --json`),
+`claude` (Claude Code transcript) or `copilot` (Copilot CLI event log). Use only a session path the host gave you;
 never scan other sessions to guess one. Supply `--from-line` only for a known
 task-start line. `--store` overrides the shared root
 `~/.agent/auto-drew/<project-id>/<task-id>/`; a Git worktree shares its main
-checkout's project id. Copilot CLI sessions have no format yet: skip `task.py`
-there and name the session folder in the TODO's Sessions section.
+checkout's project id.
 
 Use the host's saved session as the detailed activity record: a Codex rollout or
-`codex exec --json` stream, or a Claude Code transcript under
-`~/.claude/projects/<project-slug>/<session-id>.jsonl` (`task.py`/`session.py`
-`--format rollout|exec|claude`). Keep one active
+`codex exec --json` stream, a Claude Code transcript under
+`~/.claude/projects/<project-slug>/<session-id>.jsonl`, or a Copilot CLI event
+log under `~/.copilot/session-state/<session-id>/events.jsonl`
+(`task.py`/`session.py` `--format rollout|exec|claude|copilot`). Keep one active
 Markdown TODO per task across its sessions. Multiple tasks can share one session;
 never use session ID as task ID or treat the latest/unchecked TODO as active.
 At pickup, match the task's goal to the request and verify its claims against the

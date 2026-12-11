@@ -120,12 +120,20 @@ for such a run and say so in `--isolation`.
 
 `test_eval_integrity.py` covers the checks that keep a measurement honest: rubric
 markers found in a session, exposed runs excluded from every rate, the isolation
-statement an adapter run must carry, blind packing and unpacking, and the shape of
-an improvement proposal (`keep`, or `change` with a cue, lesson and evidence per
-lesson). `test_adapter.py` drives the reference adapter against stand-in host
-CLIs. Neither makes a model call.
+statement an adapter run must carry, blind packing and unpacking, the judge
+probes (planted controls and duplicated runs) and the shape of an improvement
+proposal (`keep`, or `change` with a cue, lesson and evidence per lesson, and an
+optional retest written before it runs). `test_measurement_trust.py` covers
+repeated attempts, unusable runs, the task success interval, the suite
+fingerprint and what a comparison reports. `test_adapter.py` drives the reference
+adapter against stand-in host CLIs. None makes a model call.
 
-The adapter's execution evidence is one live Claude Code run in December 2026,
-whose captured transcript `session.py` read without gaps. Codex and Copilot CLI
-invocations are taken from each CLI's `--help` and have not been run live. None
-of this is a measurement of Auto Drew.
+Execution evidence, all from December 2026:
+
+| Host | Run | Not run |
+|---|---|---|
+| Claude Code | One live run through the adapter; `session.py` read its transcript without gaps. It predates the neutral workspace | The neutral workspace, attempts and probes with a live agent |
+| Codex | None: flags from `codex exec --help` | Any run |
+| Copilot CLI | The real CLI (1.0.125) through the adapter in its documented offline mode, with a stand-in endpoint answering in place of a model; `session.py` read the saved event log without gaps | Any run with a hosted model; skill, subagent and error events, which follow the schema the CLI ships and were not seen in a file |
+
+None of this is a measurement of Auto Drew or of any agent's behaviour.

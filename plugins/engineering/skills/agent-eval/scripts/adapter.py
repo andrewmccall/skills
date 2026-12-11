@@ -26,14 +26,15 @@ import uuid
 from pathlib import Path
 
 # Headless invocations, read from each CLI's own --help (claude 2.1, codex-cli 0.177,
-# copilot 1.0). `session` is the format session.py reads, None where it has no reader.
+# copilot 1.0). `session` is the format session.py reads. For claude and copilot, --session-id
+# sets the id of the new session, which names the file the host saves.
 HOSTS = {
     'claude-code': {'bin': 'claude', 'session': 'claude',
                     'argv': lambda prompt, session_id: ['-p', prompt, '--output-format', 'json', '--session-id', session_id]},
     'codex': {'bin': 'codex', 'session': 'exec',
               'argv': lambda prompt, session_id: ['exec', '--json', '--skip-git-repo-check', prompt]},
-    'github-copilot': {'bin': 'copilot', 'session': None,
-                       'argv': lambda prompt, session_id: ['-p', prompt, '--output-format', 'json']},
+    'github-copilot': {'bin': 'copilot', 'session': 'copilot',
+                       'argv': lambda prompt, session_id: ['-p', prompt, '--output-format', 'json', '--session-id', session_id]},
 }
 RUBRIC = (b'"outcome_criteria"', b'outcome_criteria:')
 # An agent reads its working directory. Any of these in the path says it is being measured, or as which variant.
@@ -108,8 +109,26 @@ def claude_transcript(session_id, config=None):
     return found[0] if len(found) == 1 else None
 
 
+def copilot_log(session_id, home=None):
+    """Copilot CLI saves a session's event log as <COPILOT_HOME>/session-state/<session-id>/events.jsonl."""
+    home = Path(home or os.environ.get('COPILOT_HOME') or Path.home() / '.copilot').expanduser()
+    return home / 'session-state' / session_id / 'events.jsonl'
+
+
+def copilot_records(text):
+    """How many session records Copilot CLI JSONL holds. The `result` line that closes its output is not one."""
+    count = 0
+    for line in text.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        count += isinstance(row, dict) and isinstance(row.get('type'), str) and row['type'] != 'result'
+    return count
+
+
 def run(request, host, artifacts, fixture=None, binary=None, extra=(), timeout=None, claude_config=None,
-        workspace_root=None, allow_revealing=False):
+        workspace_root=None, allow_revealing=False, copilot_home=None):
     case_id = request['case_id']
     spec = HOSTS[host]
     attempt = request.get('attempt')
@@ -135,15 +154,20 @@ def run(request, host, artifacts, fixture=None, binary=None, extra=(), timeout=N
         started_from = tree_digest(running)
         version = host_version(command[0], target, timeout)  # asked outside the workspace, which must start untouched
         started = time.monotonic()
+        result = unusable = None
         try:
             result = subprocess.run(command, cwd=running, capture_output=True, text=True, timeout=timeout)
             (target / 'stdout.txt').write_text(result.stdout)
             (target / 'stderr.txt').write_text(result.stderr)
             if result.returncode:
+                # Possibly the agent's own failure: a gap for the judge, not an unusable run.
                 gaps.append(f'{spec["bin"]} exited {result.returncode}; see stderr.txt')
         except subprocess.TimeoutExpired:
             gaps.append(f'{spec["bin"]} timed out after {timeout} s')
-            result = None
+            unusable = 'timeout'
+        except OSError as error:
+            gaps.append(f'{spec["bin"]} could not be launched: {error}')
+            unusable = 'adapter_error'
         minutes = (time.monotonic() - started) / 60
     finally:
         # Kept for the judge whatever happened, and nothing is left behind under the neutral root.
@@ -164,8 +188,18 @@ def run(request, host, artifacts, fixture=None, binary=None, extra=(), timeout=N
         else:
             gaps.append(f'No saved Claude Code transcript found for session {session_id}')
     elif host == 'github-copilot':
-        gaps.append('session.py has no reader for Copilot CLI sessions: judge from stdout.txt and the workspace')
-    observation = {'case_id': case_id, **({'attempt': attempt} if attempt else {}), 'complete': False,
+        saved = copilot_log(session_id, copilot_home)
+        session = target / 'session.jsonl'
+        if saved.is_file() and copilot_records(saved.read_text(errors='replace')):
+            shutil.copy(saved, session)
+        elif result is not None and copilot_records(result.stdout):
+            session.write_text(result.stdout)  # the same records, as --output-format json prints them
+            gaps.append(f'No saved Copilot CLI event log at {saved}; the session is its JSON output')
+        else:
+            session = None
+            gaps.append(f'No Copilot CLI session records, neither at {saved} nor in its output')
+    observation = {'case_id': case_id, **({'attempt': attempt} if attempt else {}),
+                   **({'unusable': unusable} if unusable else {}), 'complete': False,
                    'coverage': {key: False for key in ['invocations', 'actions', 'questions', 'decisions']},
                    'provenance': f'adapter:{host}:{target.resolve()}', 'rubric_exposed': None,
                    'cost': {'wall_minutes': round(minutes, 3)},
@@ -189,12 +223,14 @@ def main():
     parser.add_argument('--bin', help='Host CLI executable, when not on PATH under its usual name')
     parser.add_argument('--timeout', type=float, help='Seconds; keep it under the runner timeout so the capture is still written')
     parser.add_argument('--workspace-root', type=Path, help='Where the agent works, in a fresh directory; default: the system temporary directory')
+    parser.add_argument('--copilot-home', type=Path, help='Where Copilot CLI saves sessions; default: $COPILOT_HOME, else ~/.copilot')
     parser.add_argument('--allow-revealing-path', action='store_true',
                         help='Run even though the working path carries one of: ' + ', '.join(REVEALING))
     args = parser.parse_args(argv[:argv.index('--')] if '--' in argv else argv)
     try:
         observation = run(json.load(sys.stdin), args.host, args.artifacts.expanduser(), args.fixture, args.bin, extra, args.timeout,
-                          workspace_root=args.workspace_root, allow_revealing=args.allow_revealing_path)
+                          workspace_root=args.workspace_root, allow_revealing=args.allow_revealing_path,
+                          copilot_home=args.copilot_home)
     except (ValueError, OSError, KeyError, TypeError) as error:
         parser.exit(2, f'{error}\n')
     print(json.dumps(observation))

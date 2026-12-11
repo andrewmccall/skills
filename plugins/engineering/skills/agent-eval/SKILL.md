@@ -64,7 +64,8 @@ comparisons beside the paired runs.
 
 - Run [session.py](scripts/session.py) when raw saved sessions are available:
   explicit `--session` paths with `--format` (`rollout` or `exec` for Codex,
-  `claude` for Claude Code), or `--history` when the bundle retains task history.
+  `claude` for Claude Code, `copilot` for Copilot CLI), or `--history` when the
+  bundle retains task history.
   Review task boundaries in shared sessions and every reported gap; extraction
   never establishes success.
 - Fill the emitted observation from public evidence and actual outcome checks.

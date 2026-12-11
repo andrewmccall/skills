@@ -27,5 +27,5 @@ Drop a field the tool schema rejects and say so.
 | Project skills | `.github/skills/`, `.agents/skills/` or `.claude/skills/` |
 | Custom agents | `~/.copilot/agents/*.agent.md` (`$COPILOT_HOME/agents`), `.github/agents/*.agent.md` |
 | Explicit-only mark | `disable-model-invocation: true` in `SKILL.md` frontmatter. `agents/openai.yaml` is ignored. |
-| Saved session | `~/.copilot/session-state/<id>/events.jsonl`. `task.py` and `session.py` do not read this format yet. |
+| Saved session | `~/.copilot/session-state/<id>/events.jsonl`. `task.py` and `session.py` read it with `--format copilot`: a compatibility reader for the shape Copilot CLI 1.0.125 wrote in December 2026, not yet run with a hosted model. |
 | Host marker in shells | `COPILOT_CLI`. `CLAUDECODE` may be inherited from a parent Claude Code. |
