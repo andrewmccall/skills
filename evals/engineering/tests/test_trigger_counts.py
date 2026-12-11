@@ -93,6 +93,25 @@ class TriggerCountTests(unittest.TestCase):
         self.assertFalse(report['summary']['invocation_inventory_complete'])
         self.assertIn('| how | 0+ | 0 | N/A | N/A | N/A | N/A | N/A | N/A |', evaluator.markdown(report))
 
+    def test_unusable_run_keeps_its_observed_calls_and_assesses_none(self):
+        report = self.score([{**observation('broken', coverage=True), 'unusable': 'infra_error'}])
+        self.assertEqual(report['per_skill']['how']['observed_invocations'], 1)
+        self.assertEqual(report['per_skill']['how']['assessed_invocations'], 0)
+        self.assertIsNone(report['per_skill']['how']['required_hit'])
+        self.assertIsNone(report['cases'][0]['routing_pass'])
+        self.assertEqual((report['summary']['routing_observed'], report['summary']['unusable_runs']), (0, 1))
+        self.assertIsNone(report['summary']['routing_pass_rate'])
+        self.assertIsNone(report['summary']['task_success_rate'])
+
+    def test_repeated_attempts_each_count_towards_precision_and_recall(self):
+        first, second = observation('repeat', coverage=True), {**observation('repeat', coverage=True, calls=[]), 'attempt': 2}
+        report = evaluator.score({'schema_version': 1, 'scenarios': [case('repeat')]}, routes, [first, second])
+        how = report['per_skill']['how']
+        self.assertEqual((how['observed_invocations'], how['assessed_invocations']), (1, 1))
+        self.assertEqual((how['required_hit'], how['missed'], how['recall']), (1, 1, 0.5))
+        self.assertEqual((report['summary']['routing_observed'], report['summary']['routing_pass_rate']), (2, 0.5))
+        self.assertTrue(report['summary']['invocation_inventory_complete'])
+
     def test_failed_routing_still_has_complete_inventory(self):
         obs = observation('forbidden', coverage=True, calls=[{'id': 'wrong', 'skill': 'grilling'}])
         report = self.score([obs])

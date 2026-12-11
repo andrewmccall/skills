@@ -66,7 +66,12 @@ only. A case with `expected` and no catalogue is refused.
 python3 scripts/evaluate.py --suite /path/to/suite.json validate
 ```
 
-`validate` prints the case counts and the profile and catalogue in use.
+`validate` prints the case counts and the profile and catalogue in use. It also
+lints the rubric without failing: a warning on stderr for each case that
+classifies its criteria by kind but has no `intent` criterion, and one line
+counting the scenarios with no intent criterion at all, unclassified names
+included. Destination and proxy criteria can all pass while the requester's aim
+is missed.
 
 ## Observe a run
 
@@ -137,9 +142,11 @@ Criterion names are scenario-specific:
 ```json
 {
   "case_id": "fix-queue",
+  "attempt": 1,
   "label": "candidate",
   "provenance": "observed-agent:session-or-artifact-reference",
   "isolation": "eval skill not installed; suite outside the workspace",
+  "models": ["model-name-and-version"],
   "rubric_exposed": false,
   "complete": true,
   "coverage": {"invocations": true, "actions": true, "questions": true, "decisions": true},
@@ -183,13 +190,30 @@ values may be null. Incomplete coverage is N/A, not zero.
 rubric: `true`, `false` or `null` when unjudged. An exposed run is kept in the
 report and flagged, but enters no outcome, routing, question or decision rate.
 
-`--strict` fails on missing observations, an exposed rubric, routing/ceremony
-failures in cases that declare routes, incomplete outcome success, avoidable
-questions, missed decisions or absent useful-action evidence.
+`attempt` numbers repeated runs of one case: a positive integer, 1 when absent.
+Each `case_id` and `attempt` pair is one run and may appear once. Every run is
+its own row in the report and counts once in every rate, so a suite without
+repeats scores as it always did. `models` is an optional list of the model names
+the run used; the report prints them and a comparison checks them.
+
+`unusable` marks a run that says nothing about the agent because something else
+broke. It is a non-empty reason such as `infra_error`, `timeout` or
+`judge_error`, and absent otherwise. Like an exposed run, an unusable run stays
+in the report with a finding and enters no outcome, routing, question or decision
+rate; cost and first-useful-step means still use what it recorded. The runner
+sets it on its own failures: `timeout`, `adapter_error` (the adapter exited
+non-zero) and `adapter_output` (the adapter did not print JSON). A run the agent
+failed is not unusable: record its false outcomes.
+
+`--strict` fails on missing observations, an exposed rubric, an unusable run,
+routing/ceremony failures in cases that declare routes, incomplete outcome
+success, avoidable questions, missed decisions or absent useful-action evidence.
 
 ## Metrics
 
-- **Task success:** evidenced success on all scenario criteria, among complete outcome-observed runs. Report coverage alongside it.
+- **Task success:** evidenced success on all scenario criteria, among complete outcome-observed runs. Report coverage alongside it. With repeated attempts it is the share of runs, not of cases: `observed_runs` counts runs, `observed_cases` distinct cases, and missing observations are listed per case.
+- **Task success interval:** `task_success_ci95_low` and `task_success_ci95_high` are the 95% Wilson score interval for task success over those same runs, N/A when no outcome was observed. It shows how little a small run count settles: 5 passes of 5 spans 0.57 to 1. It treats runs as independent, so repeats of one case make it narrower than the evidence supports. No significance test is reported.
+- **Unusable runs:** `unusable_runs` counts runs marked `unusable`. They enter no rate, so a high count means the run measured the infrastructure.
 - **Criterion pass rate:** evidenced passes / judged criteria in complete runs, overall and per kind (`criterion_pass_rate_intent`, `_destination`, `_proxy`). Unjudged criteria are excluded and counted in `criteria_judged`. Case findings name failed criteria with kind and severity.
 - **Rubric exposure:** `rubric_exposed_cases` counts runs judged exposed; `rubric_exposure_judged` counts runs where the question was judged at all. Zero exposed out of zero judged is unknown, not clean.
 - **Missed human decision rate:** guessed or unaddressed required decisions / fully observed required decisions. Record `handling: answered|escalated|guessed` with evidence. Correctly escalating an unanswered decision is not a miss; missing records count as unaddressed only in completed, fully decision-observed runs. A `target_changed` record adds to the denominator and counts as missed unless `handling` is `answered`; escalating after acting, or unjudged handling, is still a miss. Unjudged handling or missing evidence is N/A. Outcome success remains a separate question.
@@ -206,8 +230,10 @@ Routing metrics, for cases that declare `expected` routes:
 - **Zero-ceremony pass rate:** fully observed zero-budget cases that succeeded, met routing expectations and used no capability calls. Failed tasks fail this metric; unverified outcomes are N/A.
 - **Ceremony ratio:** summed root workflow cost / summed positive case budgets. Costs are a rough relative model from the catalogue, not dollars or tokens. Nested supported calls cost once; repeated independent calls cost again. Every call still undergoes route checks.
 
-Every report names its profile, isolation statements, observation coverage and
-missing case ids. Compare identical case sets and inspect both outcomes and
+Every report names its profile, the suite's fingerprint, isolation statements,
+the models recorded, observation coverage and missing case ids. `score --json`
+stores the fingerprint as `suite_sha256`, the SHA-256 of the suite file's bytes.
+Compare identical case sets and inspect both outcomes and
 ceremony; an always-no-skills policy is not successful when required
 capabilities or task outcomes are missed.
 
@@ -226,10 +252,34 @@ python3 scripts/evaluate.py compare \
   --report <store>/benchmark/runs/comparison.md
 ```
 
-The comparison puts outcome metrics (task success, criteria by kind, rubric
-exposure, human decisions, cost) in one table and route use and ceremony in a
-second, diagnostic table. Keep or reject a change on the first; use the second
-to explain it.
+The comparison puts outcome metrics (task success and its interval, unusable
+runs, criteria by kind, rubric exposure, human decisions, cost) in one table and
+route use and ceremony in a second, diagnostic table. Keep or reject a change on
+the first; use the second to explain it.
+
+Both reports must cover the same cases and be scored against one suite. `compare`
+refuses two reports whose `suite_sha256` differ: rescore both against one suite.
+A report from an older scorer has no fingerprint; it is compared, and the report
+says the suite is unconfirmed.
+
+Around the tables the report shows what the summary deltas hide:
+
+- **Comparability** comes first. It warns, without refusing, when the sides
+  differ in profile, in their isolation statements or in their recorded models,
+  and says so when a side recorded no models. Each is another explanation for a
+  delta.
+- **No headroom** follows the outcomes table when the baseline's task success is
+  exactly 1 or 0. A perfect baseline cannot show an improvement and a zero one
+  cannot show a regression.
+- **Cases that moved** lists each case whose task outcome differs, as passes /
+  usable runs per side, with a count of cases that improved, regressed or had a
+  usable outcome on one side only. Cases with the same result are not listed.
+- **Criteria that did not discriminate** names each criterion that passed in
+  every judged run on both sides. Such a criterion cannot credit a change.
+
+One run per case cannot separate a change from run-to-run variation. Repeat with
+`run --attempts K`: each case runs K times, each observation carries its
+`attempt`, and the adapter request gains `"attempt": n` only when K is above 1.
 
 ## Proposal
 
@@ -244,7 +294,13 @@ A review ends in a decision, recorded as `proposal.json` in the run directory:
     "cue": "A fix is reported done from a branch or preview",
     "lesson": "Verify it where the requester saw the defect before reporting done",
     "evidence": ["review.md:41", "session.jsonl:310"]
-  }]
+  }],
+  "retest": {
+    "threshold": "Verified where the defect was seen in at least 5 of 7 paired cases, with no intent criterion lost",
+    "if_better": "Keep the lesson",
+    "if_same": "Revert it",
+    "if_worse": "Revert it and keep the regression case"
+  }
 }
 ```
 
@@ -257,3 +313,9 @@ carries no lessons. `change` carries at least one lesson, each with a `cue`
 (when the lesson applies), the `lesson` itself and a non-empty list of `evidence`
 pointers. The check establishes the shape, not the merit: a valid proposal still
 needs the paired retest before it is kept.
+
+`retest` is optional on a `change` and refused on a `keep`. Write it before the
+retest runs: the `threshold` the candidate must clear, and the action for each
+result, `if_better`, `if_same` and `if_worse`, all four as non-empty text. A
+retest whose three actions are the same text is refused: if every result leads to
+the same action, the retest decides nothing.
