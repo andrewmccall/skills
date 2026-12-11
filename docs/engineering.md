@@ -15,7 +15,7 @@ Copilot CLI, `$auto-drew-setup` in Codex); it is explicit-only. It asks whether 
 install locally for the current project or globally for all projects, unless you
 already chose a scope. Setup installs the upstream skills `auto-drew` and
 `agent-eval` route to, such as `tdd`, `how` and `diagram-design`, plus the
-skills those declare they need, such as `writing-for-agents` for `retro`. Each
+skills those declare they need, such as `code-review` for `tdd`. Each
 comes from the commit recorded in the [upstream lock](#the-upstream-lock). Setup
 then checks the installed files against the lock and that each routed skill is
 readable at `../<name>/SKILL.md` from the installed `auto-drew`. It also registers an
@@ -263,8 +263,10 @@ explicit coverage gaps.
 Use saved sessions for detailed history and Git references for recoverable code;
 the TODO alone cannot recreate every action or earlier dirty code.
 
-Invoke `$agent-eval` to run the bundled extraction/scoring scripts and choose
-retro/reflect when required. `agent-eval` is a generic evaluator: Auto Drew's
+Invoke `$agent-eval` to run the bundled extraction/scoring scripts and, when the
+evidence earns it, its own
+[improvement method](../skills/engineering/agent-eval/references/improvement.md).
+`agent-eval` is a generic evaluator: Auto Drew's
 [profile](../skills/engineering/auto-drew/eval/guide.md) gives it the capability
 catalogue, the store and the review notes, and another bundle or a project adds
 its own the [same way](../skills/engineering/agent-eval/references/profiles.md).
@@ -272,7 +274,7 @@ Review artifacts live in `~/.agent/auto-drew/`, grouped
 by project (a Git worktree files under its main checkout), task and run, with an
 explicit path override. Follow [Evaluate real sessions](../skills/engineering/agent-eval/references/session-review.md)
 to extract public evidence offline, judge a task-specific rubric, generate a report
-and feed observed friction into retro. Criteria carry a kind (intent, destination
+and attribute observed friction to the layer that failed. Criteria carry a kind (intent, destination
 or proxy) so a merged-and-green proxy pass cannot hide a missed intent; `rework.py`
 rescores a task N days after merge from later fixes. Test a proposed harness change
 on paired tasks before claiming improvement, with the judge blind to the variant

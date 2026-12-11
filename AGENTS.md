@@ -59,8 +59,11 @@ the CLI, to `CLI_VERSION` in `setup.py`.
 bundle and project names out of it. A bundle adds its specifics through a profile,
 `<skill>/eval/profile.json`; Auto Drew's catalogue, store and review guide are in
 `skills/engineering/auto-drew/eval/`. `evals/engineering/` contains repository tests,
-development dependencies and, in `suites/`, Auto Drew's frozen suites. No installed
+development dependencies and, in `suites/`, Auto Drew's frozen suites and `agent-eval`'s
+prospective suite. No installed
 skill may carry a suite: an agent under test can read every installed file.
+`agent-eval`'s improvement method is its own (`references/improvement.md`): do not route
+it to the upstream `retro` or `reflect` skills.
 
 Run `python3 -m unittest discover -s evals/engineering/tests -v` and the documented
 contract eval (`evals/engineering/README.md`) before finishing changes. Synthetic fixture success validates the

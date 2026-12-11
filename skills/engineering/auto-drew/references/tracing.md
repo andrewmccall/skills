@@ -59,7 +59,7 @@ they occur, without extra per-invocation logging calls.
 
 Use `agent-eval` for an evaluation request. Its bundled scripts prepare public
 evidence, score judged observations and compare paired reports; its guides explain
-task boundaries, judgement and conditional retro/reflect. It is generic: Auto
+task boundaries, judgement and conditional improvement work. It is generic: Auto
 Drew's catalogue, store and review notes reach it through
 [eval/profile.json](../eval/profile.json). Offline extraction and
 scoring require no live agent adapter. The evaluator is a specialist capability,

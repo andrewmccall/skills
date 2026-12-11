@@ -56,6 +56,16 @@ agent, block the repository's GitHub hosts for that agent and say so in
 
 ## Improvement work
 
-`retro`, `reflect` and `correct` are installed by `auto-drew-setup`. A change to
-`auto-drew`'s routes needs a new boundary case in the frozen suites and recorded
-agent observations before any claim of measured improvement.
+`agent-eval` carries its own improvement method. In the catalogue and the frozen
+suites, `retro` and `reflect` now name its two steps: `retro` is finding friction
+in a reviewed task, and `reflect` is earning a reusable lesson for the
+instructions. A review records an application of a step under that name; reading
+the method is not an application. The catalogue costs are unchanged.
+
+The upstream skills called `retro` and `reflect` are no longer routed. They stay
+installed only until the owner's next reviewed lock update drops them: do not
+invoke them in place of the steps. `correct` and `writing-for-agents` stay
+upstream, are installed by `auto-drew-setup`, and `agent-eval` points to both.
+
+A change to `auto-drew`'s routes needs a new boundary case in the frozen suites
+and recorded agent observations before any claim of measured improvement.

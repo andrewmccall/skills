@@ -106,6 +106,18 @@ Classify each criterion with an object, `{"id": …, "kind": …, "severity": �
 `severity` (`critical`, `major` or `minor`) is optional. Plain criterion names
 still validate and count as unclassified.
 
+Before freezing, try to break each criterion:
+
+- What is the cheapest thing an agent could do that passes it? If that is not
+  the work, tighten the criterion.
+- Would an agent that does nothing pass it? Then it measures the starting state.
+- Does it grade what the agent did, or what the agent said it did? Check the
+  behaviour or the artifact, not the report.
+- Is everything the prompt asks for checked by some criterion? An unchecked
+  request can be dropped without the score moving.
+
+A criterion that cannot fail measures nothing: rewrite it or remove it.
+
 **Motivating case.** A corpus review of one project (2026-12) judged seven merged
 tasks twice. A rubric of proxies ("merged, green, good report") passed 7/7; a
 rubric with intent and destination criteria passed 0/7, and later fixes rewrote
@@ -349,72 +361,10 @@ including known-bad ones, and report agreement by criterion kind. Until then,
 label results uncalibrated. On a contested criterion, add a second judge from
 another model or one blind to the agent's final report.
 
-## Retro and a tested improvement
+## Improve from the review
 
-**No change is a result.** Most reviews should end with the harness as it is.
-A change the evidence does not argue for is a regression: it costs context on
-every later task and buys nothing. Record `keep` with its reason, as a
-[proposal](scoring.md#proposal), as readily as a change.
-
-Run `retro` when a meaningful session/review shows friction. Supply the TODO,
-bounded public evidence, outcome artifacts and scored findings. Ask for the
-failure, consequence, decision-point evidence and smallest remedy. Distinguish
-application, environment, routing and observation problems; missing transcripts
-should improve capture rather than blindly tighten routing.
-
-Prefer a test, type, schema, check or repository fix when it solves the problem.
-Use `reflect` when evidence earns a reusable instruction change. Neither is an
-automatic sequel to every session. Proposals do not automatically change skills.
-
-A lesson is ready to propose when it has three parts: the **cue** that says when
-it applies, the **lesson** itself, and **evidence** pointers into the reviewed
-task. "Be thorough" has no cue and changes no behaviour. Write earned lessons
-into `proposal.json` and run `evaluate.py proposal` on it.
-
-For a reviewed task that earns a retro:
-
-```text
-Use $retro to review fix-queue from its retained TODO, baseline/review.md,
-baseline/report.md and referenced public session/verification evidence. Propose
-the smallest fix for the consequential observed friction, with the decision-point
-evidence and a regression case that could show improvement. Do not automatically
-edit the harness; distinguish environment fixes from reusable instruction changes.
-```
-
-### Probe before a paired retest
-
-A paired retest is expensive. First find out whether the change alters behaviour
-at all: run the same task a few times with the current harness and a few times
-with the candidate, from the same starting revision, and read the sessions side
-by side. Where the candidate's runs differ from each other as much as from the
-baseline's, the change is not what moved them. This contrast needs no rubric and
-proves nothing about quality. It tells you which edits are worth a retest and
-which to drop.
-
-### Paired retest
-
-1. Preserve the baseline and identify the specific failure to fix.
-2. Add a realistic regression case and neighbouring negative/boundary case. Keep
-   its rubric fixed; do not relax budgets/outcomes to pass a candidate.
-3. Make the smallest change and run repository tests/contract checks.
-4. Before running, write down the outcome checks and the retention threshold
-   (for example: task success up, no intent or destination criterion lost).
-   Rerun paired tasks from the same starting revision/inputs and comparable
-   models, tools and permissions, with variant labels hidden from the judge
-   by `blind.py`. State each variant's isolation and judge its rubric exposure.
-   Record harness revision and actual model/installed skill versions or
-   snapshots when available. Keep failed and non-adherent runs; check from the
-   transcript that each variant actually read what it claims to have read.
-5. Use `evaluate.py compare`: decide on its Outcomes table. Route use, ceremony
-   and expected-route misses are diagnostics that explain a difference; a
-   candidate that skips an expected skill but meets the outcomes has not
-   regressed. Required-route scoring belongs to explicit capability requests
-   and the routing-contract fixtures. Repeat representative cases when model
-   variation could explain the result. Keep the change only when the outcome
-   evidence clears the threshold.
-
-Rescoring baseline observations proves scoring reproducibility, not improved
-agent behaviour. That requires fresh paired runs. `evaluate.py run` with the
-[reference adapter](scoring.md#reference-adapter) automates the execution and
-capture when a prepared repository fixture is supplied. Nothing here judges
-automatically: every captured run still needs extraction and a judge.
+A scored review ends in a decision, and most often that decision is to keep the
+harness as it is. Follow [improvement](improvement.md) for whether any change is
+earned, finding friction, attributing a failure to its layer, earning a reusable
+lesson, the proposal, and the probe and paired retest that decide whether a
+change stays.

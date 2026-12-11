@@ -129,8 +129,8 @@ changed upstream since the lock and moves it only with `--accept`. The skills CL
 pinned to one version, owns installation and metadata; upstream files stay unchanged.
 
 Use [Agent Eval](skills/engineering/agent-eval/SKILL.md) (`$agent-eval`) to review
-sessions, run its bundled scripts and invoke retro/reflect when the evidence earns
-them. It is generic: it evaluates any agent's saved sessions and installs on its own
+sessions, run its bundled scripts and follow its own improvement method when the
+evidence earns a change. It is generic: it evaluates any agent's saved sessions and installs on its own
 with `--skill agent-eval`. A bundle or project adds its specifics through a
 [profile](skills/engineering/agent-eval/references/profiles.md); Auto Drew's is
 `skills/engineering/auto-drew/eval/`.
@@ -148,8 +148,9 @@ scenario corpus includes positive, negative, boundary and composition cases and
 stays in the repository, out of every installed skill; the
 scorer emits Markdown metrics and accepts judged session observations or blind
 harness adapters. [Review real sessions](skills/engineering/agent-eval/references/session-review.md) using
-saved public activity, retained TODO state and verified outcomes, then test changes
-suggested by retro.
+saved public activity, retained TODO state and verified outcomes, then test a
+change the [improvement method](skills/engineering/agent-eval/references/improvement.md)
+proposes.
 
 ## Adding another collection
 

@@ -1,6 +1,6 @@
 ---
 name: agent-eval
-description: Evaluate saved agent sessions or compare harness and instruction versions using public evidence, frozen outcome criteria and verified results. Works for any skill bundle or project; a profile supplies its specifics. Use retro for consequential observed friction, reflect for earned reusable instruction improvements. Use for session evaluation, harness comparison or improvement requests; skip ordinary implementation and routine completion checks.
+description: Evaluate saved agent sessions or compare harness and instruction versions using public evidence, frozen outcome criteria and verified results. Works for any skill bundle or project; a profile supplies its specifics. Carries its own improvement method: find consequential friction, attribute it to the layer that failed and propose only an earned change, often none. Use for session evaluation, retrospectives, harness comparison or improvement requests; skip ordinary implementation and routine completion checks.
 ---
 
 # Agent Eval
@@ -103,17 +103,13 @@ behaviour improved because synthetic fixtures or a rescoring passed.
 
 ## Choose the improvement work
 
-Read `../retro/SKILL.md` and follow it when the review finds consequential
-session or environment friction, or the user asks for a retrospective; both
-`retro` and `reflect` are explicit-only, so the skill tool refuses them. Pass the
+Read [improvement](references/improvement.md) once the review is scored, or when
+the user asks for a retrospective, and follow it. It is this skill's own method
+and needs no other skill: whether any work is earned, finding friction,
+attributing a failure to its layer, earning a reusable lesson, where an
+instruction and an edit belong, the proposal and the retest. Work from the
 bounded task's public evidence, retained state, verified outcomes and scored
-findings. Skip retro when the review yields no earned work.
-
-Read `../reflect/SKILL.md` when the evidence supports a recurring or important
-reusable agent-behaviour lesson, or the user asks for it. Give it the evaluated
-task's evidence, not this evaluator conversation. Preserve its independent review
-roles where supported; inherit the parent model when unsure and report
-substitutions. Skip speculative one-off lessons.
+findings, never from this evaluator conversation.
 
 Improve from evidence, not taste:
 
@@ -122,8 +118,11 @@ Improve from evidence, not taste:
 - Establish that the friction recurs or matters before changing anything. A new
   skill is earned only by an observed recurring failure or a demonstrated
   reusable workflow.
+- Decide which layer failed before proposing a fix: the task or rubric, the
+  application, the environment, the routing or instructions, the tool, or the
+  observation. An instruction change cannot repair another layer.
 - Prefer a structural fix (test, type, schema, script, hook, repository layout)
-  to more prose; when a mistake recurs, read `../correct/SKILL.md`.
+  to more prose.
 - Record the decision as `proposal.json` and check it with `evaluate.py proposal`:
   `keep` with a reason, or `change` whose every lesson has a cue (when it
   applies), the lesson and evidence pointers. A lesson without all three is not
@@ -132,17 +131,23 @@ Improve from evidence, not taste:
   otherwise revert it. Objectively broken instructions, dependencies and paths
   can be fixed at once.
 
+Two upstream specialists are optional, each read by path and only if installed:
+`../correct/SKILL.md` when a mistake recurs and a check could make it
+impossible, and `../writing-for-agents/SKILL.md` when drafting a change to
+instructions. If a specialist is missing, state the gap and do the feasible
+review with ordinary judgement.
+
 Evaluation authorises these conditional reviews, not automatic harness edits,
 global configuration changes or external backlog messages. Honour existing user
-authorisation for implementation when present. If a specialist is missing, state
-the gap and do the feasible review with ordinary judgement.
+authorisation for implementation when present.
 
 ## Deliver
 
 Return the report paths, task outcome, coverage gaps, isolation and exposure
 findings, and consequential findings. Say which profile supplied the specifics.
-Explain which of retro/reflect ran and why, or why neither earned invocation.
-Give the proposal, `keep` included, with matching regression/boundary cases when
-it is a change. For an authorised change, use the paired retest loop before
-claiming improvement. Keep the task's final state and review evidence for
-pickup/comparison.
+Say what the improvement step produced: each finding with its layer, cue and
+evidence, and what was rejected or left in the backlog; or why no improvement
+work was earned. Give the proposal, `keep` included, with matching
+regression/boundary cases when it is a change. For an authorised change, use the
+paired retest loop before claiming improvement. Keep the task's final state and
+review evidence for pickup/comparison.
