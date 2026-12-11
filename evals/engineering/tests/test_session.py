@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import json
 import subprocess
@@ -124,6 +125,40 @@ class SessionTests(unittest.TestCase):
             self.assertEqual(evidence['gaps'], [])
             self.assertTrue(evidence['sources'][1]['events'][1]['sidechain'])
 
+    def test_every_model_seen_and_the_suite_hash_are_recorded_in_the_evidence_only(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            claude, rollout, suite = root / 'abc.jsonl', root / 'rollout.jsonl', root / 'suite.json'
+
+            def said(uuid, model):
+                return {'type': 'assistant', 'uuid': uuid, 'sessionId': 'abc',
+                        'message': {'role': 'assistant', 'model': model, 'content': [{'type': 'text', 'text': uuid}]}}
+            self.write(claude, [said('a1', 'model-b'), said('a2', 'model-a'), said('a3', 'model-b'), said('a4', '<synthetic>')])
+            self.write(rollout, [{'type': 'session_meta', 'payload': {'id': 's', 'cwd': temp}},
+                                 {'type': 'turn_context', 'payload': {'turn_id': '1', 'model': 'model-c'}},
+                                 {'type': 'turn_context', 'payload': {'turn_id': '2', 'model': 'model-a'}}])
+            suite.write_text('{"schema_version": 1}\n')
+            case = {'id': 'case', 'outcome_criteria': ['done']}
+            self.assertEqual(session.extract(claude, 'claude')['models'], ['model-a', 'model-b'])
+            self.assertEqual(session.extract(claude, 'claude')['events'][0]['model'], 'model-b', 'the first model stays on the metadata')
+            self.assertEqual(session.extract(rollout, 'rollout')['models'], ['model-a', 'model-c'])
+            packet, observation = session.prepare([claude], 'claude', case, 'run', suite_path=suite)
+            self.assertEqual(packet['models'], ['model-a', 'model-b'])
+            self.assertEqual(packet['suite_sha256'], hashlib.sha256(suite.read_bytes()).hexdigest())
+            self.assertEqual(sorted(observation), ['actions', 'case_id', 'complete', 'cost', 'coverage', 'decisions',
+                                                   'invocations', 'label', 'outcome', 'provenance', 'questions', 'rubric_exposed'])
+            self.write(root / 'exec.jsonl', [{'type': 'thread.started', 'thread_id': 't'}])
+            packet, _ = session.prepare([root / 'exec.jsonl'], 'exec', case, 'run')
+            self.assertEqual((packet['models'], packet['suite_sha256']), ([], None))
+
+    def test_models_span_every_source_of_a_task(self):
+        with tempfile.TemporaryDirectory() as temp:
+            first, second = Path(temp) / 'one.jsonl', Path(temp) / 'two.jsonl'
+            for path, model in [(first, 'model-z'), (second, 'model-y')]:
+                self.write(path, [{'type': 'session_meta', 'payload': {'id': path.stem, 'model': model}}])
+            packet, _ = session.prepare([first, second], 'rollout', {'id': 'case', 'outcome_criteria': []}, 'run')
+            self.assertEqual(packet['models'], ['model-y', 'model-z'])
+
     def test_claude_rejects_invalid_message_shape(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / 'bad.jsonl'
@@ -166,6 +201,8 @@ class SessionTests(unittest.TestCase):
             args = [sys.executable, str(BASE / 'session.py'), '--format', 'exec', '--session', str(path),
                     '--suite', str(SUITES / 'scenarios.json'), '--case-id', 'queue-walkthrough', '--label', 'test', '--output', str(output)]
             subprocess.run(args, check=True, capture_output=True)
+            self.assertEqual(json.loads((output / 'evidence.json').read_text())['suite_sha256'],
+                             hashlib.sha256((SUITES / 'scenarios.json').read_bytes()).hexdigest())
             before = (output / 'observation.json').read_bytes()
             second = subprocess.run(args, capture_output=True)
             self.assertNotEqual(second.returncode, 0)

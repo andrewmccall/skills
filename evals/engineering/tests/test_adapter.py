@@ -1,4 +1,5 @@
 """The reference adapter against stub host CLIs. No live agent runs here."""
+import hashlib
 import importlib.util
 import json
 import os
@@ -8,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 BASE = Path(__file__).resolve().parents[3] / 'skills/engineering/agent-eval/scripts'
 sys.path.insert(0, str(BASE))
@@ -46,7 +48,11 @@ class AdapterTests(unittest.TestCase):
         self.assertNotIn('queue', target.name)
         called = json.loads((target / 'workspace/called.json').read_text())
         self.assertEqual(called['argv'], ['exec', '--json', '--skip-git-repo-check', 'Fix the retry bug.', '--sandbox', 'workspace-write'])
-        self.assertEqual(Path(called['cwd']).resolve(), (target / 'workspace').resolve())
+        ran_in = Path(called['cwd'])
+        self.assertEqual(str(ran_in), observation['capture']['ran_in'])
+        self.assertFalse(ran_in.is_relative_to(self.root), 'the agent must not work inside the artifacts')
+        self.assertFalse(ran_in.exists(), 'the workspace moves into the artifacts after the run')
+        self.assertEqual(observation['capture']['workspace'], str((target / 'workspace').resolve()))
         self.assertEqual((target / 'workspace/src/queue.py').read_text(), 'retries = 3\n')
         self.assertEqual((self.fixture / 'src/queue.py').read_text(), 'retries = 0\n')
         self.assertFalse(observation['complete'])
@@ -72,6 +78,7 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(observation['capture']['session_format'], 'claude')
         source = session.extract(Path(observation['capture']['session']), 'claude')
         self.assertEqual(source['events'][0]['id'], called['argv'][called['argv'].index('--session-id') + 1])
+        self.assertFalse(Path(called['cwd']).is_relative_to(self.root / 'run'), 'found by session id, wherever the agent worked')
 
     def test_failures_and_unreadable_hosts_are_gaps_not_successes(self):
         binary = self.stub('sys.exit(3)\n')
@@ -84,6 +91,7 @@ class AdapterTests(unittest.TestCase):
         slow = self.stub('import time\ntime.sleep(5)\n')
         observation = adapter.run(REQUEST, 'codex', self.root / 'c', None, slow, timeout=0.5)
         self.assertIn('timed out', observation['capture']['gaps'][0])
+        self.assertEqual(len(observation['capture']['gaps']), 1)
 
     def test_workspace_holding_the_eval_skill_or_a_rubric_is_refused(self):
         (self.fixture / '.claude/skills/agent-eval').mkdir(parents=True)
@@ -97,6 +105,112 @@ class AdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'suite.json'):
             adapter.run(request, 'codex', self.root / 'b', self.fixture, self.stub('print()\n'))
         self.assertFalse((self.root / 'b' / adapter.case_directory('fix/queue') / 'workspace/called.json').exists())
+
+    def test_agent_works_under_a_neutral_root_and_the_workspace_is_kept_for_the_judge(self):
+        work = self.root / 'w'
+        binary = self.stub('pathlib.Path("made.txt").write_text("by the agent")\n')
+        observation = adapter.run(REQUEST, 'codex', self.root / 'benchmark/runs/candidate', self.fixture, binary, workspace_root=work)
+        ran_in = Path(observation['capture']['ran_in'])
+        self.assertEqual(ran_in.parent, work.resolve())
+        self.assertRegex(ran_in.name, r'^work-[0-9a-f]{12}$')
+        self.assertEqual(adapter.revealing(ran_in.name), [])
+        self.assertEqual(list(work.iterdir()), [], 'nothing is left under the neutral root')
+        kept = Path(observation['capture']['workspace'])
+        self.assertTrue(kept.is_relative_to((self.root / 'benchmark/runs/candidate').resolve()))
+        self.assertEqual((kept / 'made.txt').read_text(), 'by the agent')
+        self.assertEqual(json.loads((kept / 'called.json').read_text())['cwd'], str(ran_in))
+        self.assertEqual(observation['capture']['gaps'], [])
+        with patch.object(adapter.tempfile, 'gettempdir', return_value=str(self.root / 'system-temporary')):
+            observation = adapter.run(REQUEST, 'codex', self.root / 'default', None, binary)
+        self.assertEqual(Path(observation['capture']['ran_in']).parent, (self.root / 'system-temporary').resolve())
+
+    def test_revealing_working_path_is_refused_before_anything_is_created(self):
+        binary = self.stub('print()\n')
+        for word in adapter.REVEALING:
+            self.assertEqual(adapter.revealing(f'/srv/Late{word.upper()}s/x'), [word])
+        self.assertLessEqual({'eval', 'test', 'judge', 'rubric', 'score', 'benchmark', 'experiment', 'candidate', 'baseline'},
+                             set(adapter.REVEALING))
+        self.assertEqual(adapter.revealing('/srv/work/project-7f3a'), [])
+        root = self.root / 'nightly-benchmark'
+        with self.assertRaisesRegex(ValueError, 'says benchmark.*--workspace-root.*--allow-revealing-path'):
+            adapter.run(REQUEST, 'codex', self.root / 'run', self.fixture, binary, workspace_root=root)
+        self.assertFalse(root.exists())
+        self.assertFalse((self.root / 'run').exists())
+        observation = adapter.run(REQUEST, 'codex', self.root / 'run', self.fixture, binary, workspace_root=root, allow_revealing=True)
+        self.assertIn('/nightly-benchmark/', observation['capture']['ran_in'])
+        self.assertIn('says benchmark', observation['capture']['gaps'][0])
+
+    def test_refused_or_failed_run_leaves_nothing_under_the_neutral_root(self):
+        work = self.root / 'w'
+        (self.fixture / 'suite.json').write_text(json.dumps({'scenarios': [{'outcome_criteria': ['x']}]}))
+        with self.assertRaises(ValueError):
+            adapter.run(REQUEST, 'codex', self.root / 'a', self.fixture, self.stub('print()\n'), workspace_root=work)
+        with self.assertRaises(OSError):
+            adapter.run(REQUEST, 'codex', self.root / 'b', None, str(self.root / 'no-such-cli'), workspace_root=work)
+        self.assertEqual(list(work.iterdir()), [])
+
+    def test_capture_records_the_cli_version_and_a_digest_of_the_starting_files(self):
+        binary = self.stub('if sys.argv[1:] == ["--version"]:\n    print("host-cli 9.8.7 (build 1)\\nsecond line")\n    sys.exit()\n'
+                           'pathlib.Path("src/queue.py").write_text("retries = 3\\n")\n')
+        first = adapter.run(REQUEST, 'codex', self.root / 'a', self.fixture, binary)['capture']
+        self.assertEqual(first['host_version'], 'host-cli 9.8.7 (build 1)')
+        asked = json.loads((Path(first['workspace']).parent / 'called.json').read_text())
+        self.assertEqual((asked['argv'], asked['cwd'] == first['ran_in']), (['--version'], False), 'the version is asked outside the workspace')
+        self.assertRegex(first['fixture_sha256'], r'^[0-9a-f]{64}$')
+        self.assertEqual(first['fixture_sha256'], adapter.tree_digest(self.fixture), 'taken before the agent edits anything')
+        self.assertEqual(adapter.run(REQUEST, 'codex', self.root / 'b', self.fixture, binary)['capture']['fixture_sha256'], first['fixture_sha256'])
+        (self.fixture / 'src/queue.py').write_text('retries = 1\n')
+        changed = adapter.tree_digest(self.fixture)
+        self.assertNotEqual(changed, first['fixture_sha256'])
+        (self.fixture / 'src/queue.py').rename(self.fixture / 'src/other.py')
+        renamed = adapter.tree_digest(self.fixture)
+        self.assertNotEqual(renamed, changed)
+        os.symlink('other.py', self.fixture / 'src/link.py')
+        self.assertNotEqual(adapter.tree_digest(self.fixture), renamed)
+        empty = adapter.run(REQUEST, 'codex', self.root / 'c', None, binary)['capture']['fixture_sha256']
+        self.assertEqual(empty, hashlib.sha256().hexdigest())
+        for silent in ['sys.exit(4)\n', 'pass\n']:
+            self.assertIsNone(adapter.host_version(self.stub(silent), self.root))
+        self.assertIsNone(adapter.host_version(str(self.root / 'no-such-cli'), self.root))
+        self.assertIsNone(adapter.host_version(self.stub('import time\ntime.sleep(5)\n'), self.root, timeout=0.3))
+
+    def test_each_attempt_is_echoed_and_keeps_its_own_artifacts(self):
+        binary = self.stub('print()\n')
+        plain = adapter.run(REQUEST, 'codex', self.root / 'run', self.fixture, binary)
+        self.assertNotIn('attempt', plain)
+        directory = adapter.case_directory('fix/queue')
+        for attempt in (1, 2):
+            observation = adapter.run({**REQUEST, 'attempt': attempt}, 'codex', self.root / 'run', self.fixture, binary)
+            self.assertEqual(observation['attempt'], attempt)
+            self.assertEqual(Path(observation['capture']['workspace']).parent, (self.root / 'run' / f'{directory}-{attempt}').resolve())
+            self.assertEqual(json.loads((self.root / 'run' / f'{directory}-{attempt}' / 'observation.json').read_text()), observation)
+        with self.assertRaises(FileExistsError):
+            adapter.run({**REQUEST, 'attempt': 2}, 'codex', self.root / 'run', self.fixture, binary)
+        for bad in (0, -1, '2', 1.0, True):
+            with self.assertRaisesRegex(ValueError, 'attempt'):
+                adapter.run({**REQUEST, 'attempt': bad}, 'codex', self.root / 'bad', self.fixture, binary)
+        self.assertFalse((self.root / 'bad').exists())
+
+    def test_cli_takes_the_workspace_root_and_refuses_a_revealing_one(self):
+        binary = self.stub('print(json.dumps({"type": "thread.started", "thread_id": "t"}))\n')
+        request = json.dumps({**REQUEST, 'attempt': 3})
+
+        def call(artifacts, root, *more):
+            return subprocess.run([sys.executable, str(BASE / 'adapter.py'), '--host', 'codex', '--artifacts', str(self.root / artifacts),
+                                   '--bin', binary, '--workspace-root', str(self.root / root), *more],
+                                  input=request, capture_output=True, text=True)
+        refused = call('a', 'judge-runs')
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn('says judge', refused.stderr)
+        self.assertFalse((self.root / 'a').exists())
+        allowed = call('a', 'judge-runs', '--allow-revealing-path')
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
+        self.assertIn('says judge', json.loads(allowed.stdout)['capture']['gaps'][0])
+        neutral = call('b', 'w')
+        self.assertEqual(neutral.returncode, 0, neutral.stderr)
+        observation = json.loads(neutral.stdout)
+        self.assertEqual((observation['attempt'], observation['capture']['gaps']), (3, []))
+        self.assertEqual(Path(observation['capture']['ran_in']).parent, (self.root / 'w').resolve())
 
     def test_runner_drives_the_adapter_and_the_result_scores_as_unjudged(self):
         binary = self.stub('print(json.dumps({"type": "thread.started", "thread_id": "t"}))\n')

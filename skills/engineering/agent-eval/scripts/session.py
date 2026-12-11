@@ -57,6 +57,7 @@ CLAUDE_METADATA = {
 CLAUDE_INJECTED = ('<system-reminder>', '<command-', '<local-command-', '<task-notification>',
                    '<user-prompt-submit-hook>', 'Caveat: The messages below were generated')
 CLAUDE_COMPACTION = 'This session is being continued from a previous conversation'
+CLAUDE_NO_MODEL = '<synthetic>'  # the model field of a message the harness wrote itself
 
 
 def claude_events(row, warnings):
@@ -123,7 +124,7 @@ def claude_events(row, warnings):
 
 def extract(path, format):
     data = path.read_bytes()
-    events, skipped, warnings, seen = [], collections.Counter(), set(), set()
+    events, skipped, warnings, seen, models = [], collections.Counter(), set(), set(), set()
     meta = {}
     for line, text in enumerate(data.decode().splitlines(), 1):
         if not text.strip():
@@ -136,12 +137,14 @@ def extract(path, format):
             raise ValueError(f'{path}:{line}: invalid JSON record') from error
         kind = row.get('type')
         if format == 'claude':
+            model = row.get('message', {}).get('model') if kind == 'assistant' and isinstance(row.get('message'), dict) else None
+            if isinstance(model, str) and model and model != CLAUDE_NO_MODEL:
+                models.add(model)
             if not meta and isinstance(row.get('sessionId'), str):
                 meta.update({'kind': 'session_meta', 'id': row['sessionId'], 'evidence': f'{path.resolve()}:{line}'})
                 events.append(meta)
             if meta:
                 # Records carry metadata unevenly; keep the first value of each field.
-                model = row.get('message', {}).get('model') if kind == 'assistant' and isinstance(row.get('message'), dict) else None
                 fields = {'cwd': row.get('cwd'), 'cli_version': row.get('version'),
                           'git_branch': row.get('gitBranch'), 'agent_id': row.get('agentId'), 'model': model}
                 for name, value in fields.items():
@@ -173,6 +176,8 @@ def extract(path, format):
             if kind in {'session_meta', 'turn_context'}:
                 keys = ['id', 'session_id', 'cwd', 'cli_version', 'model', 'effort', 'turn_id', 'git']
                 event = {'kind': kind, **{k: payload[k] for k in keys if k in payload}}
+                if isinstance(payload.get('model'), str) and payload['model']:
+                    models.add(payload['model'])
             elif kind == 'response_item':
                 item = payload.get('type')
                 if item == 'message' and payload.get('role') in {'user', 'assistant'}:
@@ -240,7 +245,7 @@ def extract(path, format):
     if not events:
         raise ValueError(f'{path}: no supported public events for {format}')
     source = {'path': str(path.resolve()), 'format': format, 'sha256': hashlib.sha256(data).hexdigest(),
-              'events': events, 'skipped_records': dict(skipped), 'warnings': sorted(warnings)}
+              'models': sorted(models), 'events': events, 'skipped_records': dict(skipped), 'warnings': sorted(warnings)}
     if format == 'claude':
         # Claude Code keeps subagent transcripts beside the parent as <session>/subagents/*.jsonl.
         children = sorted(str(p.resolve()) for p in (path.parent / path.stem / 'subagents').glob('*.jsonl'))
@@ -357,6 +362,8 @@ def prepare(paths, format, case, label, todos=(), history=None, suite_path=None)
                        'sha256': hashlib.sha256(data).hexdigest(), 'text': data.decode(),
                        'scope': 'Current file at extraction time; not historical session state.'})
     packet = {'schema_version': 1, 'case_id': case['id'], 'captured_at': captured,
+              'suite_sha256': hashlib.sha256(suite_path.read_bytes()).hexdigest() if suite_path and suite_path.is_file() else None,
+              'models': sorted({model for source in sources for model in source['models']}),
               'sources': sources, 'todo_snapshots': states,
               'limitations': ['Public records only; no reasoning/thinking, system, developer or injected context messages.',
                               'No inferred skill invocations, parent relationships, action steps or success.',

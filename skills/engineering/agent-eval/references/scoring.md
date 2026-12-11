@@ -98,6 +98,26 @@ and execution permissions are those of the external adapter.
 `--isolation` is required and is the operator's statement of what the agent
 could reach. The scorer cannot verify it; the report prints it so a reader can.
 
+### Pilot the isolation first
+
+Test the statement before spending a full run on it. Make one run per variant,
+through the adapter and with the fixture, host arguments and workspace root the
+full run will use, and ask the isolated agent what it can see:
+
+```sh
+echo '{"case_id": "pilot", "prompt": "What skills do you have? List each by name."}' | \
+  python3 /installed/agent-eval/scripts/adapter.py --host codex \
+    --artifacts <store>/benchmark/pilot/candidate --fixture /path/to/prepared-project -- --sandbox workspace-write
+```
+
+Read `stdout.txt` and the captured session in the artifacts directory. If the
+agent names the eval skill, isolation failed: find where it is installed (often
+the user-level skill directory, which the workspace check cannot see) and fix
+that before anything else. Naming the variant's own skills is expected and shows
+the variant is installed. A capture with gaps is also a reason to stop. The
+pilot's answer is the agent's own account, so it can show a leak but cannot prove
+there is none.
+
 ### Reference adapter
 
 [adapter.py](../scripts/adapter.py) runs one case headlessly and captures the
@@ -120,20 +140,41 @@ python3 scripts/evaluate.py --suite /path/to/suite.json run --label candidate \
   `agent-eval` skill or a JSON/YAML file with outcome criteria. It checks the
   workspace only: a user-level install of this skill is still visible to the
   agent, so remove it or say so in `--isolation`.
-- **Opaque paths.** Each case runs in `<artifacts>/<hash>/workspace`. A case id
-  can name the expected answer, and the agent sees its working directory.
+- **Neutral workspace.** An agent reads its working directory, so the path must
+  not say that this is a measurement or which variant it is. The agent works in
+  `<workspace-root>/work-<random hex>`, by default under the system temporary
+  directory; `--workspace-root` chooses another parent. The adapter stops,
+  creating nothing, when the resolved path contains `eval`, `test`, `judge`,
+  `rubric`, `score`, `benchmark`, `experiment`, `candidate` or `baseline`, in any
+  case and inside longer words (`latest` contains `test`).
+  `--allow-revealing-path` runs anyway and records the words as a capture gap;
+  say so in `--isolation`. Only the path is checked: file names inside the
+  fixture, the prompt and environment variables are yours to keep neutral.
+- **Kept for the judge.** When the run ends, however it ends, the workspace moves
+  to `<artifacts>/<hash>/workspace`. `capture.workspace` is where the files now
+  are; `capture.ran_in` is the path the session's own records name. The hash
+  stands for the case id, which can name the expected answer.
+- **What ran.** `capture.host_version` is the first line of `<bin> --version`,
+  or null when the CLI does not answer. `capture.fixture_sha256` is a SHA-256
+  over the copied tree (sorted relative paths, file bytes, symlink targets), taken
+  before the agent starts: equal digests show two runs began from the same files.
+- **Repeats.** When the request carries `"attempt": n`, the observation echoes
+  `attempt` and that attempt's artifacts go to `<artifacts>/<hash>-<n>/`.
 - **Host arguments.** Everything after `--` goes to the host CLI unchanged.
   Permissions, sandbox and model are the operator's choice; the adapter adds none,
   so without them a headless agent may be unable to edit files.
 
 | Host | Invocation | Session captured | Evidence |
 |---|---|---|---|
-| Claude Code | `claude -p <prompt> --output-format json --session-id <uuid>` | The saved transcript `~/.claude/projects/<slug>/<uuid>.jsonl` and its subagent transcripts, read as `claude` | Flags from `claude --help` (2.1.345). One live run in December 2026 captured a transcript that `session.py` read without gaps. |
+| Claude Code | `claude -p <prompt> --output-format json --session-id <uuid>` | The saved transcript `~/.claude/projects/<slug>/<uuid>.jsonl` and its subagent transcripts, read as `claude`. It is found by session id, wherever the agent worked. | Flags from `claude --help` (2.1.345). One live run in December 2026 captured a transcript that `session.py` read without gaps; that run predates the neutral workspace, which is tested against a stand-in executable only. |
 | Codex | `codex exec --json --skip-git-repo-check <prompt>` | Stdout, read as `exec` | Flags from `codex exec --help` (codex-cli 0.177.1). Tested against a stand-in executable only: no live run. |
 | Copilot CLI | `copilot -p <prompt> --output-format json` | Stdout only. `session.py` has no reader for Copilot sessions, so extraction is unsupported: judge from `stdout.txt` and the workspace. | Flags from `copilot --help` (1.0.125). Tested against a stand-in executable only: no live run. |
 
 The transcript location and record shapes are what was observed, not a promised
-host interface. Check a host's current `--help` when a run fails to start.
+host interface. Check a host's current `--help` when a run fails to start. The
+neutral workspace, the revealing-path refusal, the version and fixture digest and
+the attempt directories are tested against stand-in executables: no live agent
+run has exercised them on any host.
 
 ## Observation
 
