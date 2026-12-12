@@ -40,8 +40,10 @@ jobs:
       - run: git diff --exit-code -- plugins/engineering/skills
       - run: python scripts/validate-engineering.py
       - run: python -m unittest discover -s evals/engineering/tests -v
-      - run: python skills/engineering/auto-drew-eval/scripts/evaluate.py validate
+      - run: python skills/engineering/agent-eval/scripts/evaluate.py --suite evals/engineering/suites/scenarios.json validate
       - name: Validate prospective routing and context cases
-        run: python skills/engineering/auto-drew-eval/scripts/evaluate.py --suite skills/engineering/auto-drew-eval/assets/continuation.json validate
+        run: python skills/engineering/agent-eval/scripts/evaluate.py --suite evals/engineering/suites/continuation.json validate
+      - name: Validate the evaluator's own prospective cases (no profile)
+        run: python skills/engineering/agent-eval/scripts/evaluate.py --profile none --suite evals/engineering/suites/agent-eval.json validate
       - name: Score synthetic contract fixtures (not agent performance)
-        run: python skills/engineering/auto-drew-eval/scripts/evaluate.py score --observations skills/engineering/auto-drew-eval/assets/contract.jsonl --report /tmp/contract-report.md --strict
+        run: python skills/engineering/agent-eval/scripts/evaluate.py --suite evals/engineering/suites/scenarios.json score --observations evals/engineering/suites/contract.jsonl --report /tmp/contract-report.md --strict

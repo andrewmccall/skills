@@ -119,7 +119,7 @@ first, and evidence at the tested head. One-line triggers send it to a specialis
 at the moment one is earned, and a short worker contract travels in the first line
 of every kickoff to a started agent. It runs on Claude Code, Codex and Copilot CLI.
 
-Install `auto-drew`, `auto-drew-setup` and `auto-drew-eval` with the skills CLI,
+Install `auto-drew`, `auto-drew-setup` and `agent-eval` with the skills CLI,
 then invoke `auto-drew-setup` by name. Setup asks whether to install locally for the
 project or globally for all projects. Its bundled shell script installs the Matt
 Pocock, pstack and Diagram Design skills Auto Drew routes to, plus what those
@@ -128,8 +128,12 @@ an `auto-drew-worker` agent on each host. The script's `update` command shows wh
 changed upstream since the lock and moves it only with `--accept`. The skills CLI,
 pinned to one version, owns installation and metadata; upstream files stay unchanged.
 
-Use `$auto-drew-eval` to review sessions, run its bundled scripts and invoke
-retro/reflect when the evidence earns them.
+Use [Agent Eval](skills/engineering/agent-eval/SKILL.md) (`$agent-eval`) to review
+sessions, run its bundled scripts and follow its own improvement method when the
+evidence earns a change. It is generic: it evaluates any agent's saved sessions and installs on its own
+with `--skill agent-eval`. A bundle or project adds its specifics through a
+[profile](skills/engineering/agent-eval/references/profiles.md); Auto Drew's is
+`skills/engineering/auto-drew/eval/`.
 
 Use [QA Lead](skills/engineering/qa/SKILL.md) to select about five relevant personas
 and run them through your app or tool. Supply a goal or prompt to focus their
@@ -139,12 +143,14 @@ Install `qa` separately with the skills CLI or use the
 engineering marketplace plugin; see [QA usage](docs/engineering.md#qa).
 
 See [engineering installation](docs/engineering.md) and the
-[first-class eval framework](evals/engineering/README.md). The JSON
-scenario corpus includes positive, negative, boundary and composition cases; the
+[first-class eval framework](evals/engineering/README.md). Auto Drew's JSON
+scenario corpus includes positive, negative, boundary and composition cases and
+stays in the repository, out of every installed skill; the
 scorer emits Markdown metrics and accepts judged session observations or blind
-harness adapters. [Review real sessions](skills/engineering/auto-drew-eval/references/session-review.md) using
-saved public activity, retained TODO state and verified outcomes, then test changes
-suggested by retro.
+harness adapters. [Review real sessions](skills/engineering/agent-eval/references/session-review.md) using
+saved public activity, retained TODO state and verified outcomes, then test a
+change the [improvement method](skills/engineering/agent-eval/references/improvement.md)
+proposes.
 
 ## Adding another collection
 

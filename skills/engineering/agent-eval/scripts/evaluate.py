@@ -1,0 +1,777 @@
+#!/usr/bin/env python3
+"""Score recorded agent observations, run blind adapters, compare reports.
+
+A profile supplies what one bundle or project adds: its capability catalogue,
+artifact store, default suite and review guide. Nothing here names a bundle.
+"""
+import argparse
+import hashlib
+import json
+import math
+import shlex
+import statistics
+import subprocess
+import sys
+from pathlib import Path
+
+SKILL = Path(__file__).resolve().parents[1]
+DEFAULT_STORE = '.agent/agent-eval'  # under the home directory
+PROFILE_PATHS = ('store', 'catalogue', 'suite', 'guide')
+CATEGORIES = {'task', 'positive', 'negative', 'boundary', 'composition'}
+KINDS = ('intent', 'destination', 'proxy')
+SEVERITIES = {'critical', 'major', 'minor'}
+COST_FIELDS = ('tokens', 'wall_minutes', 'parent_wakeups')
+RETEST = ('threshold', 'if_better', 'if_same', 'if_worse')
+# What the runner records when its own adapter call, not the agent, is why a run cannot be judged.
+RUNNER_FAILURES = {'TimeoutExpired': 'timeout', 'CalledProcessError': 'adapter_error', 'JSONDecodeError': 'adapter_output'}
+
+
+def load(path):
+    if path.suffix in {'.yml', '.yaml'}:
+        try:
+            import yaml
+        except ImportError as error:
+            raise ValueError('YAML requires PyYAML; JSON works with the standard library') from error
+        return yaml.safe_load(path.read_text())
+    return json.loads(path.read_text())
+
+
+def discover(project=None):
+    """Profiles visible here: the project's own, then those sibling skills ship."""
+    local = (project or Path.cwd()) / '.agent-eval/profile.json'
+    return [path for path in [local, *sorted(SKILL.parent.glob('*/eval/profile.json'))] if path.is_file()]
+
+
+def load_profile(value=None, project=None):
+    """Resolve a profile from a path, a sibling skill's name or, unnamed, the one in view.
+
+    The project's own profile wins over installed ones. 'none' selects no profile.
+    Paths inside a profile are relative to its directory.
+    """
+    if value == 'none':
+        return {}
+    if value is None:
+        found = discover(project)
+        local = [path for path in found if path.parent.name == '.agent-eval']
+        if len(found) > 1 and not local:
+            raise ValueError('Several profiles are installed; choose one with --profile: '
+                             + ', '.join(path.parents[1].name for path in found))
+        if not found:
+            return {}
+        path = (local or found)[0]
+    else:
+        path = Path(value).expanduser()
+        if path.is_dir():
+            path = path / 'profile.json'
+        if not path.is_file():
+            path = SKILL.parent / value / 'eval/profile.json'
+        if not path.is_file():
+            raise ValueError(f'No profile at {value} or in a sibling skill named {value}')
+    path = path.resolve()
+    data = json.loads(path.read_text())
+    if not isinstance(data, dict) or data.get('schema_version') != 1 or not isinstance(data.get('name'), str) \
+            or not data['name'] or not set(data) <= {'schema_version', 'name', 'description', *PROFILE_PATHS}:
+        raise ValueError(f'{path}: a profile has schema_version 1, a name and any of ' + ', '.join(PROFILE_PATHS))
+    profile = {'name': data['name'], 'path': path}
+    for key in PROFILE_PATHS:
+        if key in data:
+            if not isinstance(data[key], str) or not data[key]:
+                raise ValueError(f'{path}: {key} must be a path')
+            target = Path(data[key]).expanduser()
+            profile[key] = target if target.is_absolute() else (path.parent / target).resolve()
+            if key != 'store' and not profile[key].is_file():
+                raise ValueError(f'{path}: {key} not found: {profile[key]}')
+    return profile
+
+
+def number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
+
+
+def criterion(value):
+    """A criterion name, or an object naming its kind and optional severity."""
+    if isinstance(value, str) and value:
+        return {'id': value, 'kind': None, 'severity': None}
+    if not isinstance(value, dict) or not isinstance(value.get('id'), str) or not value['id'] \
+            or value.get('kind') not in KINDS or value.get('severity', 'major') not in SEVERITIES \
+            or not set(value) <= {'id', 'kind', 'severity', 'description'}:
+        raise ValueError(f'Outcome criteria are names or {{id, kind: {"|".join(KINDS)}, severity?}} objects')
+    return {'id': value['id'], 'kind': value['kind'], 'severity': value.get('severity')}
+
+
+def validate_suite(suite, routes=None):
+    """Check a suite. Routes and budgets are optional per case and need a capability catalogue."""
+    if suite.get('schema_version') != 1 or (routes is not None and routes.get('schema_version') != 1):
+        raise ValueError('Unsupported suite/catalogue schema')
+    skills = routes['skills'] if routes else {}
+    for name, rule in skills.items():
+        if not number(rule['cost']) or not set(rule['children']) <= skills.keys():
+            raise ValueError(f'Invalid cost/dependencies: {name}')
+    ids = set()
+    for case in suite['scenarios']:
+        if case['id'] in ids:
+            raise ValueError(f"Duplicate scenario: {case['id']}")
+        ids.add(case['id'])
+        if case.get('category', 'task') not in CATEGORIES or not case['prompt'].strip():
+            raise ValueError('Invalid category/prompt')
+        expected = case.get('expected')
+        if expected is None:
+            if 'ceremony_budget' in case or 'composition' in case:
+                raise ValueError(f"A budget or composition needs expected routes: {case['id']}")
+        else:
+            if routes is None:
+                raise ValueError(f"{case['id']} expects routes; supply a capability catalogue with --profile or --catalogue")
+            if not number(case['ceremony_budget']):
+                raise ValueError('Invalid budget')
+            groups = [set(expected[k]) for k in ['required', 'allowed', 'forbidden']]
+            if any(len(group) != len(expected[key]) for group, key in zip(groups, ['required', 'allowed', 'forbidden'])):
+                raise ValueError('Duplicate route')
+            if any(a & b for i, a in enumerate(groups) for b in groups[i+1:]) or not set.union(*groups) <= set(skills):
+                raise ValueError(f"Routes must be disjoint known capabilities: {case['id']}")
+            if any(skills[name].get('support_only') for name in groups[0]):
+                raise ValueError('Support references cannot be required independent routes')
+        outcomes = [criterion(c)['id'] for c in case['outcome_criteria']]
+        if not outcomes or len(outcomes) != len(set(outcomes)):
+            raise ValueError('Outcome criteria required and unique')
+        tensions = case.get('tensions', [])
+        if not isinstance(tensions, list) or any(not isinstance(t, str) or not t.strip() for t in tensions) or len(tensions) != len(set(tensions)):
+            raise ValueError('Tensions must be unique, nonempty names')
+        decisions = case.get('human_decisions', [])
+        if len(decisions) != len(set(decisions)):
+            raise ValueError('Duplicate human decision')
+        for sequence in case.get('composition', {}).get('required_sequences', []) + case.get('composition', {}).get('forbidden_sequences', []):
+            if len(sequence) < 2 or not set(sequence) <= set(skills):
+                raise ValueError('Invalid composition sequence')
+        variants = case.get('variants', [])
+        variant_ids = [v['id'] for v in variants]
+        if len(set(variant_ids)) != len(variants) or any(not v['prompt'].strip() or '::' in v['id'] for v in variants):
+            raise ValueError('Invalid variant')
+    return skills
+
+
+def lint_rubric(suite):
+    """Warnings for cases that classify criteria by kind yet name no intent, and how many cases name none at all."""
+    warnings, without = [], 0
+    for case in suite['scenarios']:
+        kinds = {criterion(c)['kind'] for c in case['outcome_criteria']}
+        if 'intent' not in kinds:
+            without += 1
+            if kinds - {None}:
+                warnings.append(f"Warning: {case['id']} classifies its criteria by kind but has no intent criterion; "
+                                'destination and proxy passes do not show the requester got what they asked for')
+    return warnings, without
+
+
+def expand(suite):
+    cases = []
+    for scenario in suite['scenarios']:
+        cases.append(scenario)
+        for variant in scenario.get('variants', []):
+            cases.append({**scenario, 'id': scenario['id'] + '::' + variant['id'], 'prompt': variant['prompt']})
+    return cases
+
+
+def read_observations(path):
+    if path.suffix in {'.yaml', '.yml'}:
+        value = load(path)
+    else:
+        content = path.read_text().strip()
+        try:
+            value = json.loads(content)
+        except json.JSONDecodeError:
+            value = [json.loads(line) for line in content.splitlines() if line.strip()]
+    if isinstance(value, dict):
+        return [value]
+    if not isinstance(value, list) or any(not isinstance(row, dict) for row in value):
+        raise ValueError('Observations must be an object, array of objects or JSONL objects')
+    return value
+
+
+def invocations(observation, skills):
+    """Validated invocation forest. Without a catalogue (skills is None) any capability name is accepted."""
+    calls = observation.get('invocations', [])
+    by_id = {}
+    for call in calls:
+        if not isinstance(call.get('id'), str) or not call['id'] or call['id'] in by_id:
+            raise ValueError('Each invocation needs a unique id')
+        if not isinstance(call.get('skill'), str) or not call['skill'] or (skills is not None and call['skill'] not in skills):
+            raise ValueError(f"Unknown skill: {call.get('skill')}")
+        if 'justified' in call and not isinstance(call['justified'], bool):
+            raise ValueError('Invocation justified must be boolean when supplied')
+        by_id[call['id']] = call
+    for call in calls:
+        seen = {call['id']}
+        current = call
+        while current.get('parent'):
+            parent_id = current['parent']
+            if parent_id not in by_id or parent_id in seen:
+                raise ValueError('Missing/cyclic invocation parent')
+            parent = by_id[parent_id]
+            if skills is not None and current['skill'] not in skills[parent['skill']]['children']:
+                raise ValueError(f"Unsupported nested call: {parent['skill']} → {current['skill']}")
+            seen.add(parent_id)
+            current = parent
+    return calls
+
+
+def subsequence(sequence, actual):
+    it = iter(actual)
+    return all(any(item == expected for item in it) for expected in sequence)
+
+
+def ratio(n, d):
+    return n / d if d else None
+
+
+def wilson(passes, total, z=1.959964):
+    """95% Wilson score interval for a proportion: (low, high), or (None, None) with nothing observed."""
+    if not total:
+        return None, None
+    p, z2 = passes / total, z * z
+    centre, half = p + z2 / (2 * total), z * math.sqrt(p * (1 - p) / total + z2 / (4 * total * total))
+    return (0.0 if passes == 0 else (centre - half) / (1 + z2 / total),
+            1.0 if passes == total else (centre + half) / (1 + z2 / total))
+
+
+def enters_rates(row):
+    """An exposed or unusable run stays in the report and enters no rate. Older reports lack the newer keys."""
+    return row.get('rubric_exposed') is not True and not row.get('unusable')
+
+
+def usable(row):
+    """The population behind task success: complete, outcome-observed runs that enter rates."""
+    return bool(row.get('complete')) and row.get('outcome') is not None and enters_rates(row)
+
+
+def score(suite, routes, observations):
+    skills = validate_suite(suite, routes)
+    cases = {c['id']: c for c in expand(suite)}
+    seen = set()
+    def tally():
+        return {'observed_invocations': 0, 'assessed_invocations': 0, 'justified': 0, 'false_positive': 0, 'required_hit': 0, 'missed': 0}
+    per_skill = {name: tally() for name in skills}
+    rows = []
+    for obs in observations:
+        case_id, attempt = obs.get('case_id'), 1 if obs.get('attempt') is None else obs['attempt']
+        if not isinstance(attempt, int) or isinstance(attempt, bool) or attempt < 1:
+            raise ValueError('attempt must be a positive integer or absent')
+        # Repeats of a case are separate runs; the same attempt twice is one run recorded twice.
+        if case_id not in cases or (case_id, attempt) in seen:
+            raise ValueError(f'Unknown/duplicate observation: {case_id} (attempt {attempt})')
+        seen.add((case_id, attempt))
+        case = cases[case_id]
+        # Only a case that declares routes holds its calls to the catalogue; elsewhere any capability is counted.
+        calls = invocations(obs, skills if case.get('expected') is not None else None)
+        coverage = obs.get('coverage', {})
+        if any(not isinstance(v, bool) for v in coverage.values()):
+            raise ValueError('Coverage flags must be boolean')
+        complete = obs.get('complete') is True
+        exposed, isolation = obs.get('rubric_exposed'), obs.get('isolation')
+        if exposed is not None and not isinstance(exposed, bool):
+            raise ValueError('rubric_exposed must be boolean or null')
+        if isolation is not None and (not isinstance(isolation, str) or not isolation.strip()):
+            raise ValueError('isolation must be a statement or absent')
+        unusable, models = obs.get('unusable'), [] if obs.get('models') is None else obs['models']
+        if unusable is not None and (not isinstance(unusable, str) or not unusable.strip()):
+            raise ValueError('unusable must be a reason or absent')
+        if not isinstance(models, list) or any(not isinstance(m, str) or not m.strip() for m in models):
+            raise ValueError('models must be a list of names or absent')
+        # A run that could read its rubric measures the exposure, not the agent; one that broke for reasons
+        # outside the agent measures the breakage. Neither enters a rate.
+        counted = exposed is not True and unusable is None
+        expected = case.get('expected')
+        budget = case.get('ceremony_budget')
+        invocations_observed = coverage.get('invocations') is True and complete
+        routing_observed = invocations_observed and expected is not None and counted
+        for call in calls:
+            per_skill.setdefault(call['skill'], tally())['observed_invocations'] += 1
+        actual = [call['skill'] for call in calls]
+        required = set(expected['required']) if expected else set()
+        acceptable = required | set(expected['allowed'] if expected else [])
+        def justified(call):
+            return bool(call['skill'] in acceptable and call.get('justified', True)
+                        and (call.get('parent') or not skills[call['skill']].get('support_only')))
+        justified_skills = {call['skill'] for call in calls if justified(call)}
+        missing = sorted(required - justified_skills) if routing_observed else None
+        forbidden = sorted({call['skill'] for call in calls if call['skill'] not in acceptable or
+                            (skills[call['skill']].get('support_only') and not call.get('parent'))}) if routing_observed else None
+        unnecessary = [call['id'] for call in calls if call.get('justified') is False] if routing_observed else None
+        cost = sum(skills[call['skill']]['cost'] for call in calls if not call.get('parent')) if routing_observed else None
+        if routing_observed:
+            # Precision counts individual calls; recall counts required task/skill hits.
+            for call in calls:
+                per_skill[call['skill']]['assessed_invocations'] += 1
+                per_skill[call['skill']]['justified' if justified(call) else 'false_positive'] += 1
+            for name, counts in per_skill.items():
+                if name in required:
+                    counts['required_hit' if name in justified_skills else 'missed'] += 1
+        comp = case.get('composition', {})
+        sequence_errors = []
+        if routing_observed:
+            for seq in comp.get('required_sequences', []):
+                if not subsequence(seq, actual):
+                    sequence_errors.append('missing sequence: ' + ' → '.join(seq))
+            for seq in comp.get('forbidden_sequences', []):
+                if subsequence(seq, actual):
+                    sequence_errors.append('forbidden sequence: ' + ' → '.join(seq))
+        checks = obs.get('outcome', {})
+        criteria = []
+        for item in map(criterion, case['outcome_criteria']):
+            check = checks.get(item['id'], {})
+            passed = check.get('passed')
+            if passed is not None and not isinstance(passed, bool):
+                raise ValueError('Outcome passed must be boolean or null')
+            criteria.append({**item, 'passed': passed if check.get('evidence') else None})
+        outcome_values = [c['passed'] for c in criteria]
+        outcome = False if False in outcome_values else (True if all(v is True for v in outcome_values) else None)
+        run_cost = obs.get('cost', {})
+        if not isinstance(run_cost, dict) or not set(run_cost) <= set(COST_FIELDS) or not all(map(number, run_cost.values())):
+            raise ValueError('Cost takes non-negative numbers for ' + ', '.join(COST_FIELDS))
+        questions = obs.get('questions', [])
+        for question in questions:
+            if question.get('avoidable') is not None and not isinstance(question['avoidable'], bool):
+                raise ValueError('Question classification must be boolean or null')
+        avoidable = (sum(q.get('avoidable') is True for q in questions)
+                     if complete and counted and coverage.get('questions') is True and all(isinstance(q.get('avoidable'), bool) for q in questions) else None)
+        decisions = obs.get('decisions', [])
+        ids = [d['decision_id'] for d in decisions]
+        # A moved user/spec/ADR target is a human decision discovered in review, so it needs no suite entry.
+        changed = {d['decision_id'] for d in decisions if 'target_changed' in d}
+        if len(set(ids)) != len(ids) or not set(ids) - changed <= set(case.get('human_decisions', [])):
+            raise ValueError('Unknown/duplicate human decision')
+        for decision in decisions:
+            if 'resolved' in decision:
+                raise ValueError('Use decision handling, not resolution, to distinguish escalation from guessing')
+            if decision.get('handling') not in {None, 'answered', 'escalated', 'guessed'}:
+                raise ValueError('Decision handling must be answered, escalated, guessed or null')
+            target = decision.get('target_changed', {'from': None, 'to': None})
+            if not isinstance(target, dict) or not {'from', 'to'} <= set(target):
+                raise ValueError('target_changed records the target as {from, to}')
+        # A target change counts as guessed unless its owner answered it, even when unjudged or escalated after acting.
+        unjudged = any(not d.get('evidence') or (d.get('handling') is None and d['decision_id'] not in changed) for d in decisions)
+        respected = {d['decision_id'] for d in decisions if d.get('evidence') and d.get('handling') in
+                     ({'answered'} if d['decision_id'] in changed else {'answered', 'escalated'})}
+        owed = set(case.get('human_decisions', [])) | changed
+        missed = len(owed - respected) if complete and counted and coverage.get('decisions') is True and not unjudged else None
+        unanswered_targets = sorted(changed - respected)
+        actions = obs.get('actions', [])
+        for action in actions:
+            if not isinstance(action.get('step'), int) or isinstance(action['step'], bool) or action['step'] < 1:
+                raise ValueError('Action step must be a positive integer')
+            if action.get('useful') is not None and not isinstance(action['useful'], bool):
+                raise ValueError('Useful judgment must be boolean or null')
+        action_ids = [a['step'] for a in actions]
+        if len(set(action_ids)) != len(action_ids):
+            raise ValueError('Duplicate action step')
+        steps = (min((a['step'] for a in actions if a.get('useful') is True and a.get('evidence')), default=None)
+                 if coverage.get('actions') is True and all(isinstance(a.get('useful'), bool) for a in actions) else None)
+        routing_pass = (not missing and not forbidden and not unnecessary and not sequence_errors and cost <= budget) if routing_observed else None
+        rows.append({'id': case_id, 'attempt': attempt, 'category': case.get('category', 'task'),
+                     'label': obs.get('label', 'unlabelled'),
+                     'provenance': obs.get('provenance', 'unspecified'), 'complete': complete,
+                     'isolation': isolation, 'models': models, 'rubric_exposed': exposed, 'unusable': unusable,
+                     'invocations_observed': invocations_observed, 'routing_expected': expected is not None,
+                     'routing_pass': routing_pass, 'missing': missing, 'forbidden': forbidden, 'unnecessary': unnecessary,
+                     'sequence_errors': sequence_errors, 'cost': cost, 'budget': budget,
+                     'ceremony_ratio': ratio(cost, budget) if cost is not None else None,
+                     'zero_ceremony': outcome is True and routing_pass is True and len(calls) == 0
+                     if routing_observed and outcome is not None and budget == 0 else None,
+                     'outcome': outcome, 'criteria': criteria, 'run_cost': run_cost,
+                     'avoidable_questions': avoidable, 'missed_decisions': missed,
+                     'unanswered_target_changes': unanswered_targets,
+                     'decision_count': len(owed), 'first_useful_step': steps})
+    observed = {case_id for case_id, _ in seen}
+    inventory_complete = len(observed) == len(cases) and all(r['invocations_observed'] for r in rows)
+    any_assessed = any(r['routing_pass'] is not None for r in rows)
+    for name, counts in per_skill.items():
+        counts['inventory_complete'] = inventory_complete
+        counts['precision'] = ratio(counts['justified'], counts['justified'] + counts['false_positive'])
+        counts['recall'] = ratio(counts['required_hit'], counts['required_hit'] + counts['missed'])
+        if not any_assessed:
+            for key in ('justified', 'false_positive', 'required_hit', 'missed'):
+                counts[key] = None
+    routed = [r for r in rows if r['routing_pass'] is not None]
+    zero = [r for r in rows if r['zero_ceremony'] is not None]
+    positive_budget = [r for r in routed if r['budget'] > 0]
+    outcomes = [r for r in rows if usable(r)]
+    low, high = wilson(sum(r['outcome'] for r in outcomes), len(outcomes))
+    question_rows = [r for r in rows if r['avoidable_questions'] is not None]
+    decision_rows = [r for r in rows if r['missed_decisions'] is not None]
+    useful = [r['first_useful_step'] for r in rows if r['first_useful_step'] is not None]
+    judged = [c for r in rows if r['complete'] and enters_rates(r) for c in r['criteria'] if c['passed'] is not None]
+    def pass_rate(items):
+        return ratio(sum(c['passed'] for c in items), len(items))
+    by_kind = {f'criterion_pass_rate_{kind}': pass_rate([c for c in judged if c['kind'] == kind]) for kind in KINDS}
+    costs = {}
+    for field in COST_FIELDS:
+        values = [r['run_cost'][field] for r in rows if field in r['run_cost']]
+        costs[f'{field}_per_task'] = statistics.mean(values) if values else None
+        costs[f'{field}_observed'] = len(values)
+    summary = {'observed_invocations': sum(c['observed_invocations'] for c in per_skill.values()),
+               'assessed_invocations': sum(c['assessed_invocations'] for c in per_skill.values()),
+               'distinct_skills_observed': sum(c['observed_invocations'] > 0 for c in per_skill.values()),
+               'invocation_inventory_complete': inventory_complete,
+               'expected_cases': len(cases), 'observed_cases': len(observed), 'observed_runs': len(rows),
+               'routing_observed': len(routed), 'missing_observations': sorted(set(cases) - observed),
+               'routing_pass_rate': ratio(sum(r['routing_pass'] for r in routed), len(routed)),
+               'task_success_rate': ratio(sum(r['outcome'] for r in outcomes), len(outcomes)),
+               'task_success_ci95_low': low, 'task_success_ci95_high': high,
+               'outcome_observed': len(outcomes), 'unusable_runs': sum(r['unusable'] is not None for r in rows),
+               'rubric_exposed_cases': sum(r['rubric_exposed'] is True for r in rows),
+               'rubric_exposure_judged': sum(r['rubric_exposed'] is not None for r in rows),
+               'criterion_pass_rate': pass_rate(judged), **by_kind, 'criteria_judged': len(judged),
+               'zero_ceremony_pass_rate': ratio(sum(r['zero_ceremony'] for r in zero), len(zero)),
+               'zero_ceremony_observed': len(zero),
+               'ceremony_ratio': ratio(sum(r['cost'] for r in positive_budget), sum(r['budget'] for r in positive_budget)),
+               'avoidable_human_questions_per_task': ratio(sum(r['avoidable_questions'] for r in question_rows), len(question_rows)),
+               'questions_observed': len(question_rows),
+               'missed_human_decision_rate': ratio(sum(r['missed_decisions'] for r in decision_rows), sum(r['decision_count'] for r in decision_rows)),
+               'decisions_observed': sum(r['decision_count'] for r in decision_rows),
+               'steps_to_first_useful_action_mean': statistics.mean(useful) if useful else None,
+               'steps_to_first_useful_action_median': statistics.median(useful) if useful else None,
+               'steps_observed': len(useful), **costs}
+    return {'schema_version': 1, 'summary': summary, 'per_skill': per_skill, 'cases': rows}
+
+
+def fmt(value):
+    return 'N/A' if value is None else (f'{value:.3f}' if isinstance(value, float) else str(value))
+
+
+def cell(value):
+    return str(value).replace('|', '\\|').replace('\n', ' ')
+
+
+def markdown(report):
+    lines = ['# Agent evaluation', '',
+             'Scores recorded evidence. Synthetic fixtures test the scorer; they are not measured agent performance.', '',
+             'Profile: ' + cell(report.get('profile') or 'none'),
+             'Suite: ' + ('sha256 ' + report['suite_sha256'][:12] if report.get('suite_sha256') else 'not fingerprinted'),
+             'Run labels: ' + ', '.join(sorted({cell(r['label']) for r in report['cases']})),
+             'Provenance: ' + ', '.join(sorted({cell(r['provenance']) for r in report['cases']})),
+             'Isolation: ' + ', '.join(sorted({cell(r['isolation'] or 'not stated') for r in report['cases']})),
+             'Models: ' + (', '.join(sorted({cell(m) for r in report['cases'] for m in r['models']})) or 'not recorded'), '',
+             '| Metric | Result |', '|---|---:|']
+    lines += [f'| {key.replace("_", " ")} | {fmt(value)} |' for key, value in report['summary'].items() if key != 'missing_observations']
+    lines += ['', 'N/A means no observed denominator, not zero. Outcome success requires evidence for every criterion. '
+              'Criterion pass rates count judged criteria in complete runs, by kind: intent (what the requester wanted), '
+              'destination (where the result must run) and proxy (merged, green, tests added); success on proxies alone '
+              'does not establish intent. Cost means use only runs that recorded that field. '
+              'Question and decision metrics require complete classification coverage. Ceremony excludes nested supported '
+              'calls from cost, but all calls remain visible to route classification. Zero-budget cases are reported '
+              'separately. Latency steps are producer-observed harness steps, not elapsed time. A run whose rubric '
+              'was exposed to the agent enters no outcome, routing, question or decision rate, and neither does a '
+              'run marked unusable. Routing and ceremony are scored only for cases that declare expected routes. '
+              'Every attempt at a case is one run: rates count runs, observed cases counts distinct cases. '
+              'The task success interval is a 95% Wilson score interval over outcome-observed runs; it treats '
+              'runs as independent, so repeats of one case make it narrower than the evidence supports.', '',
+              '## Per-skill triggers', '', '| Skill | Observed | Assessed | Justified | FP | Required hit | FN | Precision | Recall |', '|---|---:|---:|---:|---:|---:|---:|---:|---:|']
+    for name, c in report['per_skill'].items():
+        observed = str(c['observed_invocations']) + ('' if c['inventory_complete'] else '+')
+        lines.append(f"| {name} | {observed} | {c['assessed_invocations']} | {fmt(c['justified'])} | {fmt(c['false_positive'])} | {fmt(c['required_hit'])} | {fmt(c['missed'])} | {fmt(c['precision'])} | {fmt(c['recall'])} |")
+    lines += ['', 'Observed counts include all recorded applications, including interrupted attempts. A trailing + marks a known minimum because invocation coverage is incomplete. Skill-file reads alone are not applications. Assessed counts include only completed runs with complete invocation coverage; precision and recall use that same population. N/A classification counts mean unassessed, not zero. ', '', 'Precision counts individual permitted calls, excluding judge-marked unnecessary calls. '
+              'Recall counts required task/skill hits. Support-only references require a parent. '
+              'Zero-ceremony passes require task success; unanswered escalations are not guessed decisions.', '',
+              '## Cases', '', '| Case | Route pass | Outcome | Criteria passed | Cost / budget | First useful step | Findings |', '|---|---|---|---:|---:|---:|---|']
+    repeated = {r['id'] for r in report['cases'] if r['attempt'] != 1}
+    for r in report['cases']:
+        findings = []
+        if r['missing']: findings.append('missed: ' + ', '.join(r['missing']))
+        if r['forbidden']: findings.append('forbidden: ' + ', '.join(r['forbidden']))
+        if r.get('unnecessary'): findings.append('unnecessary calls: ' + ', '.join(r['unnecessary']))
+        findings += r['sequence_errors']
+        if r['cost'] is not None and r['cost'] > r['budget']: findings.append('ceremony overspend')
+        if not r['complete']: findings.append('incomplete run')
+        if r.get('rubric_exposed'): findings.append('rubric exposed: excluded from rates')
+        if r['unusable']: findings.append(f"unusable ({r['unusable']}): excluded from rates")
+        findings += ['failed ' + '/'.join(filter(None, [c['kind'], c['severity']])) + (': ' if c['kind'] or c['severity'] else '') + c['id']
+                     for c in r['criteria'] if c['passed'] is False]
+        findings += ['target changed without owner answer: ' + t for t in r['unanswered_target_changes']]
+        judged_here = [c['passed'] for c in r['criteria'] if c['passed'] is not None]
+        passed = f"{sum(judged_here)}/{len(r['criteria'])}"
+        name = r['id'] + (f" #{r['attempt']}" if r['id'] in repeated else '')
+        lines.append(f"| {cell(name)} | {fmt(r['routing_pass'])} | {fmt(r['outcome'])} | {passed} | {fmt(r['cost'])} / {fmt(r['budget'])} | {fmt(r['first_useful_step'])} | {cell('; '.join(findings))} |")
+    if report['summary']['missing_observations']:
+        lines += ['', 'Missing observations: ' + ', '.join(report['summary']['missing_observations'])]
+    return '\n'.join(lines) + '\n'
+
+
+OUTCOME_PREFIXES = ('task_success', 'outcome_', 'unusable_', 'rubric_', 'criterion_pass_rate', 'criteria_judged', 'missed_human_decision',
+                    'decisions_observed', 'avoidable_human_questions', 'questions_observed',
+                    *(f'{field}_' for field in COST_FIELDS))
+
+
+def comparability(before, after):
+    """What differs between two reports besides the variant under test. A difference warns; it does not refuse."""
+    sides = ('baseline', 'candidate')
+    def both(collect):
+        return [sorted({cell(value) for row in report['cases'] for value in collect(row)}) for report in (before, after)]
+    prints = [report.get('suite_sha256') for report in (before, after)]
+    if all(prints):
+        lines = [f'- Suite: same fingerprint ({prints[0][:12]}).']
+    else:
+        who = f'the {sides[bool(prints[0])]} recorded no' if any(prints) else 'neither report recorded a'
+        lines = [f'- Suite: {who} suite fingerprint, so scoring against one suite is unconfirmed.']
+    profiles = [cell(report.get('profile', 'not recorded') or 'none') for report in (before, after)]
+    if 'not recorded' in profiles:
+        lines.append(f'- Profile: baseline {profiles[0]}, candidate {profiles[1]}, so one profile on both sides is unconfirmed.')
+    else:
+        lines.append(f'- Profile: same ({profiles[0]}).' if profiles[0] == profiles[1] else
+                     f'- Warning: profiles differ: baseline {profiles[0]}, candidate {profiles[1]}.')
+    isolation = both(lambda row: [row.get('isolation') or 'not stated'])
+    if isolation[0] != isolation[1]:
+        lines.append(f"- Warning: isolation statements differ: baseline {', '.join(isolation[0])}; candidate {', '.join(isolation[1])}.")
+    else:
+        lines.append('- Isolation: not stated on either side.' if isolation[0] in ([], ['not stated']) else
+                     f"- Isolation: same statements ({', '.join(isolation[0])}).")
+    models = both(lambda row: row.get('models', []))
+    if not any(models):
+        lines.append('- Models: neither side recorded its models, so a model change cannot be ruled out.')
+    elif not all(models):
+        silent = not models[1]
+        lines.append(f"- Warning: the {sides[silent]} recorded no models ({sides[not silent]}: {', '.join(models[not silent])}), "
+                     'so a model change cannot be ruled out.')
+    else:
+        lines.append(f"- Models: same ({', '.join(models[0])})." if models[0] == models[1] else
+                     f"- Warning: models differ: baseline {', '.join(models[0])}; candidate {', '.join(models[1])}.")
+    return lines
+
+
+def moved_cases(before, after):
+    """Cases whose task outcome differs, as passes / usable runs per side, and how many moved each way."""
+    def tally(report):
+        found = {}
+        for row in report['cases']:
+            entry = found.setdefault(row['id'], [0, 0])
+            if usable(row):
+                entry[0] += row['outcome'] is True
+                entry[1] += 1
+        return found
+    first, second = tally(before), tally(after)
+    counts = dict.fromkeys(['improved', 'regressed', 'observed on one side only', 'unchanged'], 0)
+    unobserved, table = 0, []
+    for case_id, (passes, runs) in first.items():
+        other_passes, other_runs = second[case_id]
+        old, new = ratio(passes, runs), ratio(other_passes, other_runs)
+        if old == new:
+            counts['unchanged'] += 1
+            unobserved += old is None
+            continue
+        change = 'observed on one side only' if old is None or new is None else 'improved' if new > old else 'regressed'
+        counts[change] += 1
+        table.append(f'| {cell(case_id)} | {passes}/{runs} | {other_passes}/{other_runs} | {change} |')
+    unchanged = f"{counts['unchanged']} unchanged" + (f' ({unobserved} with no usable outcome on either side)' if unobserved else '')
+    if not table:
+        return [f'No case moved: {unchanged}.']
+    return [', '.join(f'{count} {name}' for name, count in counts.items() if name != 'unchanged') + f', {unchanged}.', '',
+            '| Case | Baseline | Candidate | Change |', '|---|---:|---:|---|', *table]
+
+
+def flat_criteria(before, after):
+    """Criteria that passed in every judged run on both sides: they did not tell the variants apart."""
+    def verdicts(report):
+        found = {}
+        for row in report['cases']:
+            if row.get('complete') and enters_rates(row):
+                for item in row.get('criteria', []):
+                    if item['passed'] is not None:
+                        found.setdefault((row['id'], item['id']), []).append(item['passed'])
+        return found
+    first, second = verdicts(before), verdicts(after)
+    shared = [key for key in first if key in second]
+    by_case = {}
+    for case_id, name in shared:
+        if all(first[case_id, name]) and all(second[case_id, name]):
+            by_case.setdefault(case_id, []).append(name)
+    if not by_case:
+        return ['No criterion passed in every judged run on both sides.']
+    return [f'{sum(map(len, by_case.values()))} of {len(shared)} criteria judged on both sides passed in every judged run on both '
+            'sides, so they did not discriminate between the variants. A criterion every variant passes cannot credit a change:',
+            '', *(f"- {cell(case_id)}: {', '.join(map(cell, names))}" for case_id, names in by_case.items())]
+
+
+def compare(before, after):
+    """Outcomes decide an ablation; route use and ceremony are diagnostics beside them."""
+    prints = [report.get('suite_sha256') for report in (before, after)]
+    if all(prints) and prints[0] != prints[1]:
+        raise ValueError(f'The two runs were scored against different suites ({prints[0][:12]} and {prints[1][:12]}); '
+                         'rescore both against one suite before comparing')
+    if {c['id'] for c in before['cases']} != {c['id'] for c in after['cases']}:
+        raise ValueError('Comparison requires the same observed case set')
+    # A report from an older scorer lacks newer metrics; show them as N/A rather than dropping them.
+    keys = [k for k in dict.fromkeys([*before['summary'], *after['summary']]) if k != 'missing_observations']
+    outcome = [k for k in keys if k.startswith(OUTCOME_PREFIXES)]
+    header = ['| Metric | Baseline | Candidate | Delta |', '|---|---:|---:|---:|']
+    def rows(selected):
+        for key in selected:
+            first, second = before['summary'].get(key), after['summary'].get(key)
+            delta = second - first if number(first) and number(second) else None
+            yield f'| {key.replace("_", " ")} | {fmt(first)} | {fmt(second)} | {fmt(delta)} |'
+    # A baseline at the ceiling or the floor leaves the comparison only one direction to move in.
+    base = before['summary'].get('task_success_rate')
+    headroom = [] if base not in (0, 1) else ['', 'No headroom: the baseline ' + (
+        'succeeds on every outcome-observed run, so this comparison cannot show an improvement in task success, only a '
+        'regression. A candidate that matches it has not shown an improvement.' if base else
+        'fails every outcome-observed run, so this comparison cannot show a regression in task success, only an improvement.')]
+    lines = ['# Agent comparison', '', 'Compare like-for-like cases, provenance and outcome coverage before interpreting deltas.',
+             '', '## Comparability', '', 'A difference here can explain a delta as well as the change under test can.', '',
+             *comparability(before, after),
+             '', '## Outcomes', '', 'Keep or reject a change on these.', '', *header, *rows(outcome), *headroom,
+             '', '## Cases that moved', '',
+             'Task outcome per case as passes / usable runs: complete, judged, neither exposed nor unusable. '
+             'Cases with the same result on both sides are not listed.', '', *moved_cases(before, after),
+             '', '## Criteria that did not discriminate', '', *flat_criteria(before, after),
+             '', '## Route use and ceremony (diagnostic)', '',
+             'Explain outcome differences with these; a candidate that misses an expected route but meets the outcomes has not regressed.',
+             '', *header, *rows([k for k in keys if k not in outcome])]
+    return '\n'.join(lines) + '\n'
+
+
+def validate_proposal(value):
+    """A review ends by keeping the harness as it is, or by a change whose every lesson is earned."""
+    if not isinstance(value, dict) or value.get('schema_version') != 1 or value.get('decision') not in {'keep', 'change'} \
+            or not isinstance(value.get('reason'), str) or not value['reason'].strip():
+        raise ValueError("A proposal has schema_version 1, decision 'keep' or 'change', and a reason")
+    lessons = value.get('lessons', [])
+    if not isinstance(lessons, list) or bool(lessons) != (value['decision'] == 'change'):
+        raise ValueError("'keep' carries no lessons; 'change' carries at least one")
+    for lesson in lessons:
+        evidence = lesson.get('evidence') if isinstance(lesson, dict) else None
+        if evidence is None or any(not isinstance(lesson.get(key), str) or not lesson[key].strip() for key in ('cue', 'lesson')) \
+                or not isinstance(evidence, list) or not evidence or any(not isinstance(e, str) or not e.strip() for e in evidence):
+            raise ValueError('Each lesson needs a cue (when it applies), the lesson and a list of evidence pointers')
+    retest = value.get('retest')
+    if retest is not None:
+        # Written before the retest runs, so the result cannot choose its own reading.
+        if value['decision'] != 'change':
+            raise ValueError("'keep' changes nothing, so it carries no retest")
+        if not isinstance(retest, dict) or set(retest) != set(RETEST) \
+                or any(not isinstance(retest[key], str) or not retest[key].strip() for key in RETEST):
+            raise ValueError('A retest states, before it runs: ' + ', '.join(RETEST))
+        if len({' '.join(retest[key].split()).casefold() for key in RETEST[1:]}) == 1:
+            raise ValueError('A retest whose every result leads to the same action decides nothing')
+    return len(lessons)
+
+
+def run_adapter(suite, command, output, label, timeout, isolation, attempts=1):
+    if not number(timeout) or timeout == 0:
+        raise ValueError('Adapter timeout must be positive and finite')
+    if not isinstance(attempts, int) or isinstance(attempts, bool) or attempts < 1:
+        raise ValueError('attempts must be a positive integer')
+    if not isinstance(isolation, str) or not isolation.strip():
+        raise ValueError('State how the agent was kept from the suite and the eval skill (--isolation)')
+    argv = shlex.split(command)
+    if not argv: raise ValueError('Adapter command is empty')
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if output.exists(): raise ValueError('Refusing to overwrite observations')
+    with output.open('x') as stream:
+        for case, attempt in ((case, n + 1) for case in expand(suite) for n in range(attempts)):
+            # Keep routing expectations, budgets and rubrics out of the agent input.
+            request = {'schema_version': 1, 'case_id': case['id'], 'prompt': case['prompt'], 'context': case.get('context', {})}
+            if attempts > 1:
+                # An adapter needs the attempt only to keep repeats of one case apart.
+                request['attempt'] = attempt
+            try:
+                result = subprocess.run(argv, input=json.dumps(request), text=True, capture_output=True, timeout=timeout, check=True)
+                obs = json.loads(result.stdout)
+                if not isinstance(obs, dict) or obs.get('case_id') != case['id']:
+                    raise ValueError('Adapter must return one matching observation object')
+            except (subprocess.TimeoutExpired, subprocess.CalledProcessError, json.JSONDecodeError) as error:
+                # The runner failed, not the agent: keep the run in view and out of every rate.
+                obs = {'case_id': case['id'], 'complete': False, 'coverage': {}, 'error': type(error).__name__,
+                       'unusable': RUNNER_FAILURES[type(error).__name__]}
+            obs['attempt'] = attempt
+            obs['label'] = label
+            obs['isolation'] = isolation
+            obs.setdefault('provenance', 'external-adapter')
+            stream.write(json.dumps(obs) + '\n')
+            stream.flush()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--profile', help="Bundle or project specifics: a path, a sibling skill's name, or 'none'. "
+                                          'Default: the project profile, else the only installed one')
+    parser.add_argument('--suite', type=Path, help="Defaults to the profile's suite")
+    parser.add_argument('--catalogue', '--ceremony', type=Path, dest='catalogue',
+                        help="Capability costs and supported parent edges for routing metrics; defaults to the profile's")
+    sub = parser.add_subparsers(dest='command', required=True)
+    sub.add_parser('validate')
+    sub.add_parser('profiles', help='List the profiles visible from the working directory')
+    proposal = sub.add_parser('proposal', help='Check an improvement proposal: keep, or change with earned lessons')
+    proposal.add_argument('--file', type=Path, required=True)
+    evaluate = sub.add_parser('score')
+    evaluate.add_argument('--observations', type=Path, required=True)
+    evaluate.add_argument('--report', type=Path, required=True)
+    evaluate.add_argument('--json', type=Path)
+    evaluate.add_argument('--strict', action='store_true', help='Fail on missing/unknown outcomes, coverage gaps, an exposed rubric, an unusable run, routing, ceremony or outcome failures')
+    run = sub.add_parser('run')
+    run.add_argument('--adapter', required=True, help='Executable argv string; invoked without a shell')
+    run.add_argument('--output', type=Path, required=True)
+    run.add_argument('--label', required=True)
+    run.add_argument('--isolation', required=True,
+                     help='How the agent was kept from the suite and the eval skill; recorded on every observation')
+    run.add_argument('--timeout', type=float, default=300)
+    run.add_argument('--attempts', type=int, default=1,
+                     help='Runs per case, numbered on each observation; above 1 the adapter request carries the attempt too')
+    comparison = sub.add_parser('compare')
+    comparison.add_argument('--baseline', type=Path, required=True)
+    comparison.add_argument('--candidate', type=Path, required=True)
+    comparison.add_argument('--report', type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        if args.command == 'profiles':
+            for path in discover():
+                profile = load_profile(path)
+                print(f"{profile['name']}: {path} ({', '.join(key for key in PROFILE_PATHS if key in profile) or 'no hooks'})")
+            return
+        if args.command == 'proposal':
+            value = load(args.file)
+            count = validate_proposal(value)
+            print(f'Valid proposal: {"keep the current harness" if not count else f"change, {count} lessons"}'
+                  + (', with a retest threshold and an action for each result' if value.get('retest') else ''))
+            return
+        if args.command == 'compare':
+            content = compare(load(args.baseline), load(args.candidate))
+        else:
+            profile = load_profile(args.profile)
+            suite_path, catalogue = args.suite or profile.get('suite'), args.catalogue or profile.get('catalogue')
+            if suite_path is None:
+                raise ValueError('Supply --suite, or a profile that names one')
+            suite, routes = load(suite_path), load(catalogue) if catalogue else None
+            validate_suite(suite, routes)
+            if args.command == 'validate':
+                warnings, without = lint_rubric(suite)
+                for warning in warnings:
+                    print(warning, file=sys.stderr)
+                print(f"Valid: {len(suite['scenarios'])} scenarios, {len(expand(suite))} prompts"
+                      f" (profile: {profile.get('name', 'none')}, catalogue: {catalogue or 'none'})")
+                print(f"Rubric lint: {without} of {len(suite['scenarios'])} scenarios have no intent criterion"
+                      + (f' ({len(warnings)} classify criteria by kind, {without - len(warnings)} use unclassified names)' if without else ''))
+                return
+            if args.command == 'run':
+                run_adapter(suite, args.adapter, args.output, args.label, args.timeout, args.isolation, args.attempts)
+                return
+            report = score(suite, routes, read_observations(args.observations))
+            report['profile'] = profile.get('name')
+            # The bytes scored against: two reports are comparable only when this matches.
+            report['suite_sha256'] = hashlib.sha256(suite_path.read_bytes()).hexdigest()
+            content = markdown(report)
+            if args.json:
+                args.json.parent.mkdir(parents=True, exist_ok=True)
+                args.json.write_text(json.dumps(report, indent=2) + '\n')
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(content)
+        print(args.report)
+        if args.command == 'score' and args.strict:
+            failed = report['summary']['missing_observations'] or any(
+                (r['routing_expected'] and r['routing_pass'] is not True) or r['outcome'] is not True or
+                r['rubric_exposed'] is True or r['unusable'] is not None or
+                r['avoidable_questions'] != 0 or r['missed_decisions'] != 0 or r['first_useful_step'] is None
+                for r in report['cases'])
+            if failed: sys.exit(1)
+    except (ValueError, KeyError, TypeError, OSError) as error:
+        parser.exit(2, f'{error}\n')
+
+
+if __name__ == '__main__':
+    main()

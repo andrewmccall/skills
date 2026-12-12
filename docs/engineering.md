@@ -3,7 +3,7 @@
 First install the entry skills through the skills CLI:
 
 ```sh
-npx skills@1.10.1 add andrewmccall/skills --agent claude-code codex github-copilot --skill auto-drew auto-drew-setup auto-drew-eval --yes
+npx skills@1.10.1 add andrewmccall/skills --agent claude-code codex github-copilot --skill auto-drew auto-drew-setup agent-eval --yes
 ```
 
 Name only the agents you use. Each agent reads its own skill directory, so a skill
@@ -14,8 +14,8 @@ Then invoke `auto-drew-setup` by name (`/auto-drew-setup` in Claude Code and
 Copilot CLI, `$auto-drew-setup` in Codex); it is explicit-only. It asks whether to
 install locally for the current project or globally for all projects, unless you
 already chose a scope. Setup installs the upstream skills `auto-drew` and
-`auto-drew-eval` route to, such as `tdd`, `how` and `diagram-design`, plus the
-skills those declare they need, such as `writing-for-agents` for `retro`. Each
+`agent-eval` route to, such as `tdd`, `how` and `diagram-design`, plus the
+skills those declare they need, such as `code-review` for `tdd`. Each
 comes from the commit recorded in the [upstream lock](#the-upstream-lock). Setup
 then checks the installed files against the lock and that each routed skill is
 readable at `../<name>/SKILL.md` from the installed `auto-drew`. It also registers an
@@ -64,7 +64,7 @@ own lock in both scopes instead. A skill installed at a pinned commit records th
 commit as its ref, so the CLI's `update` keeps it there.
 
 Selection starts from the `../<name>/SKILL.md` routes in `auto-drew` and
-`auto-drew-eval`. Auto Drew's `## Principles` index routes every pstack
+`agent-eval`. Auto Drew's `## Principles` index routes every pstack
 `principle-*` leaf, one line each, grouped as pstack groups them, so every
 principle is locked and installed and `install --prune` never removes one.
 `update` refuses an upstream that ships a principle the index does not route,
@@ -95,6 +95,11 @@ Run the accept in a checkout and open a PR to change the lock everyone installs;
 accepting in an installed copy changes only that copy until the entry skills are
 next updated. To add a source, add `"owner/repo": {"commit": null, "skills": {}}`
 to the lock and run `update`.
+
+`update --pinned` reselects at the locked commits instead of HEAD. It can only
+drop a skill no longer routed or needed, or add one the locked commit already
+ships; no upstream change comes with it. Use it after a route change when the
+upstream diff has not been reviewed.
 
 `install` reports skills from the locked sources that the lock no longer selects
 and leaves them installed; `install --prune` removes them.
@@ -233,11 +238,16 @@ follows the task's existing authorization.
 bash scripts/package-engineering-plugin.sh
 python3 scripts/validate-engineering.py
 python3 -m unittest discover -s evals/engineering/tests -v
-python3 skills/engineering/auto-drew-eval/scripts/evaluate.py validate
-python3 skills/engineering/auto-drew-eval/scripts/evaluate.py score \
-  --observations skills/engineering/auto-drew-eval/assets/contract.jsonl \
+python3 skills/engineering/agent-eval/scripts/evaluate.py \
+  --suite evals/engineering/suites/scenarios.json validate
+python3 skills/engineering/agent-eval/scripts/evaluate.py \
+  --suite evals/engineering/suites/scenarios.json score \
+  --observations evals/engineering/suites/contract.jsonl \
   --report /tmp/engineering-contract.md --strict
 ```
+
+The scorer finds Auto Drew's profile, and with it the capability catalogue, at
+`skills/engineering/auto-drew/eval/`, as it would beside an installed copy.
 
 Commit canonical changes and their generated marketplace copies together. CI
 checks package equality and the scorer's contract; it does not fetch
@@ -251,22 +261,35 @@ Keep one Markdown TODO per task across its sessions. Multiple TODOs may share a
 session; pick the matching goal, preserve uncleared files and use a separate task
 ID for unrelated work. Auto Drew updates/checkpoints at useful work boundaries.
 Its `task.py` retains versions and session links under `~/.agent/auto-drew/`;
-`auto-drew-eval` imports the selected task with `session.py --history <path>`.
-Both scripts read Codex sessions (`--format rollout` or `exec`) and Claude Code
-transcripts (`--format claude`). Missing old checkpoints or session files remain
-explicit coverage gaps.
+`agent-eval` imports the selected task with `session.py --history <path>`.
+Both scripts read Codex sessions (`--format rollout` or `exec`), Claude Code
+transcripts (`--format claude`) and Copilot CLI event logs (`--format copilot`).
+The Copilot reader follows files Copilot CLI 1.0.125 wrote in its offline mode in
+December 2026 and has not been run with a hosted model. Missing old checkpoints
+or session files remain explicit coverage gaps.
 Use saved sessions for detailed history and Git references for recoverable code;
 the TODO alone cannot recreate every action or earlier dirty code.
 
-Invoke `$auto-drew-eval` to run the bundled extraction/scoring scripts and choose
-retro/reflect when required. Review artifacts live in `~/.agent/auto-drew/`, grouped
+Invoke `$agent-eval` to run the bundled extraction/scoring scripts and, when the
+evidence earns it, its own
+[improvement method](../skills/engineering/agent-eval/references/improvement.md).
+`agent-eval` is a generic evaluator: Auto Drew's
+[profile](../skills/engineering/auto-drew/eval/guide.md) gives it the capability
+catalogue, the store and the review notes, and another bundle or a project adds
+its own the [same way](../skills/engineering/agent-eval/references/profiles.md).
+Review artifacts live in `~/.agent/auto-drew/`, grouped
 by project (a Git worktree files under its main checkout), task and run, with an
-explicit path override. Follow [Evaluate real engineering sessions](../skills/engineering/auto-drew-eval/references/session-review.md)
+explicit path override. Follow [Evaluate real sessions](../skills/engineering/agent-eval/references/session-review.md)
 to extract public evidence offline, judge a task-specific rubric, generate a report
-and feed observed friction into retro. Criteria carry a kind (intent, destination
+and attribute observed friction to the layer that failed. Criteria carry a kind (intent, destination
 or proxy) so a merged-and-green proxy pass cannot hide a missed intent; `rework.py`
 rescores a task N days after merge from later fixes. Test a proposed harness change
-on paired tasks before claiming improvement. Routine trace calls are not required.
+on paired tasks before claiming improvement, with the judge blind to the variant
+(`blind.py`) and each run's isolation and rubric exposure stated. Routine trace
+calls are not required.
+
+An installation that still has `auto-drew-eval` keeps the old copy until it is
+removed; setup prints the `skills remove` command when it finds one.
 
 If you installed the former `setup-auto-drew`, use the skills CLI to remove that
 old name in the matching project/global scope and add `auto-drew-setup`. Inspect

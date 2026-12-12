@@ -7,7 +7,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SKILL = Path(__file__).resolve().parents[3] / 'skills/engineering/auto-drew-eval'
+SKILL = Path(__file__).resolve().parents[3] / 'skills/engineering/agent-eval'
+SUITES = Path(__file__).resolve().parents[1] / 'suites'
+CATALOGUE = Path(__file__).resolve().parents[3] / 'skills/engineering/auto-drew/eval/catalogue.json'
 BASE = SKILL / 'scripts'
 spec = importlib.util.spec_from_file_location('evaluate', BASE / 'evaluate.py')
 evalmod = importlib.util.module_from_spec(spec)
@@ -16,9 +18,9 @@ spec.loader.exec_module(evalmod)
 
 class EvaluationTests(unittest.TestCase):
     def setUp(self):
-        self.suite = evalmod.load(SKILL / 'assets/scenarios.json')
-        self.routes = evalmod.load(evalmod.DEFAULT_CEREMONY)
-        self.observations = evalmod.read_observations(SKILL / 'assets/contract.jsonl')
+        self.suite = evalmod.load(SUITES / 'scenarios.json')
+        self.routes = evalmod.load(CATALOGUE)
+        self.observations = evalmod.read_observations(SUITES / 'contract.jsonl')
 
     def only(self, id):
         c = copy.deepcopy(next(c for c in self.suite['scenarios'] if c['id'] == id))
@@ -132,7 +134,7 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(report['per_skill']['writing-for-agents']['false_positive'], 1)
 
     def test_earned_principle_can_be_direct_and_missing_context_fails_routing(self):
-        suite = evalmod.load(SKILL / 'assets/continuation.json')
+        suite = evalmod.load(SUITES / 'continuation.json')
         case = copy.deepcopy(next(c for c in suite['scenarios']
                                   if c['id'] == 'idempotent-connection-cleanup'))
         suite['scenarios'] = [case]
@@ -299,10 +301,10 @@ class EvaluationTests(unittest.TestCase):
             script=p/'adapter.py'
             script.write_text('import json,sys\nr=json.load(sys.stdin)\nassert set(r)=={"schema_version","case_id","prompt","context"}\nprint(json.dumps({"case_id":r["case_id"],"complete":False}))\n')
             output=p/'observations.jsonl'
-            evalmod.run_adapter(suite,f'{sys.executable} {script}',output,'blind',10)
+            evalmod.run_adapter(suite,f'{sys.executable} {script}',output,'blind',10,'eval skill absent')
             self.assertEqual(evalmod.read_observations(output)[0]['label'],'blind')
             script.write_text('raise RuntimeError("adapter failure")\n')
-            evalmod.run_adapter(suite,f'{sys.executable} {script}',p/'failure.jsonl','failed',10)
+            evalmod.run_adapter(suite,f'{sys.executable} {script}',p/'failure.jsonl','failed',10,'eval skill absent')
             self.assertFalse(evalmod.read_observations(p/'failure.jsonl')[0]['complete'])
 
     def test_criterion_kinds_report_pass_rates_beside_binary_success(self):

@@ -7,7 +7,7 @@ disable-model-invocation: true
 # Set up Auto Drew
 
 The user first installs the entry skills (`auto-drew`, `auto-drew-setup`,
-`auto-drew-eval`) with the skills CLI, then invokes this skill. Ask whether setup
+`agent-eval`) with the skills CLI, then invokes this skill. Ask whether setup
 should be **local to this project** or **global for all projects**, unless their
 current request or prior answer already specifies scope. Use the current project
 for a local setup unless another path is supplied. Scope is the user's decision.
@@ -21,7 +21,7 @@ bash /installed/auto-drew-setup/scripts/setup.sh install --global
 
 `install` installs the upstream skills recorded in
 [upstreams.lock.json](upstreams.lock.json): the skills `auto-drew` and
-`auto-drew-eval` route to by path, plus the skills those declare they need, each at
+`agent-eval` route to by path, plus the skills those declare they need, each at
 its locked commit, through a pinned skills CLI version. It never moves past the lock. It then
 checks every installed skill against the lock (the CLI's recorded commit and folder
 hash, and a content hash of the files on disk) and fails on any mismatch, checks
@@ -62,6 +62,10 @@ index line in a checkout, not an accept. Show the user the result. Only when the
 copy; to change the reviewed lock for everyone, accept in a checkout of
 `andrewmccall/skills` and open a PR. Update the entry skills themselves with
 the skills CLI.
+
+`update --pinned` reselects at the locked commits and takes no upstream change.
+Use it when only the routes changed, for example to drop a skill that is no
+longer routed, so that the accept carries nothing unreviewed.
 
 Report the chosen scope, the number of locked skills installed, worker agent paths,
 any reported or pruned skills and any verification gaps. Suggest `auto-drew` in a

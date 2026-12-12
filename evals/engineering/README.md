@@ -1,32 +1,56 @@
 # Engineering evaluation checks
 
 The installed evaluation capability is
-[auto-drew-eval](../../skills/engineering/auto-drew-eval/SKILL.md). Its canonical
-scripts, scenarios, costs and reference guides live inside that skill; there is
-no separate repository runtime. Invoke `$auto-drew-eval` to review sessions, run
-the scripts and use retro/reflect when the evidence warrants them.
+[agent-eval](../../skills/engineering/agent-eval/SKILL.md), a generic evaluator of
+saved agent sessions. Its scripts and reference guides live inside that skill;
+there is no separate repository runtime. Invoke `$agent-eval` to review sessions,
+run the scripts and follow its improvement method when the evidence earns a
+change.
 
-See [session review](../../skills/engineering/auto-drew-eval/references/session-review.md)
-and [scoring/metrics](../../skills/engineering/auto-drew-eval/references/scoring.md).
-This directory contains repository tests and development dependencies only.
+See [session review](../../skills/engineering/agent-eval/references/session-review.md),
+[scoring/metrics](../../skills/engineering/agent-eval/references/scoring.md),
+[improvement](../../skills/engineering/agent-eval/references/improvement.md) and
+[profiles](../../skills/engineering/agent-eval/references/profiles.md).
+
+What is specific to Auto Drew is split by who may read it:
+
+| Where | What | Installed |
+|---|---|---|
+| `skills/engineering/auto-drew/eval/` | The profile: capability catalogue, store and review guide | Yes, with `auto-drew` |
+| `evals/engineering/suites/` | The frozen suites: expected routes, budgets and outcome criteria, and the synthetic contract observations. Also `agent-eval.json`, a prospective suite for the evaluator's own improvement method | No |
+| `evals/engineering/tests/` | Repository tests | No |
+
+An agent under test can read every installed file, so the suites stay here.
+`test_installed_eval.py` fails if a suite appears in any skill. This repository is
+public: when an adapter runs these suites against a live agent, block its GitHub
+hosts for that agent and state it in `--isolation`.
 
 From the repository root:
 
 ```sh
 python3 -m unittest discover -s evals/engineering/tests -v
-python3 skills/engineering/auto-drew-eval/scripts/evaluate.py validate
-python3 skills/engineering/auto-drew-eval/scripts/evaluate.py \
-  --suite skills/engineering/auto-drew-eval/assets/continuation.json validate
-python3 skills/engineering/auto-drew-eval/scripts/evaluate.py score \
-  --observations skills/engineering/auto-drew-eval/assets/contract.jsonl \
+python3 skills/engineering/agent-eval/scripts/evaluate.py \
+  --suite evals/engineering/suites/scenarios.json validate
+python3 skills/engineering/agent-eval/scripts/evaluate.py \
+  --suite evals/engineering/suites/continuation.json validate
+python3 skills/engineering/agent-eval/scripts/evaluate.py --profile none \
+  --suite evals/engineering/suites/agent-eval.json validate
+python3 skills/engineering/agent-eval/scripts/evaluate.py \
+  --suite evals/engineering/suites/scenarios.json score \
+  --observations evals/engineering/suites/contract.jsonl \
   --report /tmp/contract.md --json /tmp/contract.json --strict
 ```
 
-The 71-prompt contract is synthetic scorer validation, not measured agent
+The scorer finds the Auto Drew profile beside `agent-eval` and takes the catalogue
+from it. The 71-prompt contract is synthetic scorer validation, not measured agent
 performance. CI also validates that generated marketplace skills equal the
 canonical collection. Real-session scores require judged evidence and coverage.
 
-The separate [continuation suite](../../skills/engineering/auto-drew-eval/assets/continuation.json)
+The instruction-rewrite boundary case earns `writing-for-agents` directly. Older
+rubrics forbade that route; compare candidate behaviour only with a matching
+frozen rubric, rather than reading this contract correction as agent improvement.
+
+The separate [continuation suite](suites/continuation.json)
 retains prospective regression and scope cases from the reviewed MCP session.
 It includes material interface, conflicting domain-concept and system-shape cases
 that require the corresponding specialist, beside settled-slice negative cases.
@@ -67,3 +91,49 @@ rejection. A further prospective case requires invoking the installed upstream
 skill for a new sequence diagram rather than substituting the fixed style-preview
 builder. These test artifacts and define routing expectations, not measured agent
 routing quality.
+
+## The evaluator's own improvement method
+
+`agent-eval` no longer hands its improvement work to the upstream `retro` and
+`reflect` skills: its method is
+[improvement](../../skills/engineering/agent-eval/references/improvement.md).
+`test_improvement.py` checks the structure of that fold: no route to either
+upstream skill, every remaining `../<name>/SKILL.md` route pinned by the
+committed lock, and links that resolve.
+
+[agent-eval.json](suites/agent-eval.json) holds six prospective boundary cases
+for the method: a standalone review whose evidence earns an environment fix, a
+review whose result is `keep`, a requested instruction change for a tool fault,
+a transcript that addresses the reviewer, missing child runs, and a lesson the
+target already states. It declares no routes, so it validates with
+`--profile none`. Each case's `notes` describes the fixture a live run would
+need; no fixture exists yet. There are no recorded agent outcomes: validation
+checks rubric structure, and nothing here measures how an agent applies the
+method.
+
+A live run puts the evaluator itself under test, so the agent needs the skill
+while the suite and earlier reviews stay out of its reach. The reference adapter
+refuses a workspace that holds the eval skill: install the skill at user level
+for such a run and say so in `--isolation`.
+
+## Evaluator integrity and the reference adapter
+
+`test_eval_integrity.py` covers the checks that keep a measurement honest: rubric
+markers found in a session, exposed runs excluded from every rate, the isolation
+statement an adapter run must carry, blind packing and unpacking, the judge
+probes (planted controls and duplicated runs) and the shape of an improvement
+proposal (`keep`, or `change` with a cue, lesson and evidence per lesson, and an
+optional retest written before it runs). `test_measurement_trust.py` covers
+repeated attempts, unusable runs, the task success interval, the suite
+fingerprint and what a comparison reports. `test_adapter.py` drives the reference
+adapter against stand-in host CLIs. None makes a model call.
+
+Execution evidence, all from December 2026:
+
+| Host | Run | Not run |
+|---|---|---|
+| Claude Code | One live run through the adapter; `session.py` read its transcript without gaps. It predates the neutral workspace | The neutral workspace, attempts and probes with a live agent |
+| Codex | None: flags from `codex exec --help` | Any run |
+| Copilot CLI | The real CLI (1.0.125) through the adapter in its documented offline mode, with a stand-in endpoint answering in place of a model; `session.py` read the saved event log without gaps | Any run with a hosted model; skill, subagent and error events, which follow the schema the CLI ships and were not seen in a file |
+
+None of this is a measurement of Auto Drew or of any agent's behaviour.
