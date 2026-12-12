@@ -28,11 +28,6 @@
           "skillFolderHash": "44fecd2acde867438e5373f50921487af6313a83",
           "computedHash": "1b0bcb3a4fc86b2fd3ced50146d519ae7a244097b56c9ae5c806e81654fddafb"
         },
-        "retro": {
-          "path": "skills/engineering/retro",
-          "skillFolderHash": "b7bdff12ff1cf78179978ea0d316cff643b0cbc7",
-          "computedHash": "b8a9784599cae6ee8fcb214ae02ed857a1b36503ea1bc82bbe9fd8c149a87aaf"
-        },
         "tdd": {
           "path": "skills/engineering/tdd",
           "skillFolderHash": "667dbdd00c09d0e2189e082986e6a4d61a67c2a6",
@@ -227,11 +222,6 @@
           "path": "skills/principle-type-system-discipline",
           "skillFolderHash": "933c20ab8ae81046c95912c44b9631fc3e9c7d87",
           "computedHash": "5fb7002fbacc549dfca0e7bc86f37d09dd6976f79ac2999b69fdb06f7fdcb9d4"
-        },
-        "reflect": {
-          "path": "skills/reflect",
-          "skillFolderHash": "e8fe87830549379a4ea06d0cea8634d3c10b1168",
-          "computedHash": "300078c383d29d2217cb298c09c51d45bebafb6c0dff6f874eaebc43891e2d1c"
         },
         "sharpen": {
           "path": "skills/sharpen",

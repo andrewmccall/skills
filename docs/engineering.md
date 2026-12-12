@@ -96,6 +96,11 @@ accepting in an installed copy changes only that copy until the entry skills are
 next updated. To add a source, add `"owner/repo": {"commit": null, "skills": {}}`
 to the lock and run `update`.
 
+`update --pinned` reselects at the locked commits instead of HEAD. It can only
+drop a skill no longer routed or needed, or add one the locked commit already
+ships; no upstream change comes with it. Use it after a route change when the
+upstream diff has not been reviewed.
+
 `install` reports skills from the locked sources that the lock no longer selects
 and leaves them installed; `install --prune` removes them.
 

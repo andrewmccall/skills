@@ -121,7 +121,8 @@ def git(*args, cwd=None):
     return subprocess.run(['git', *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
 
 
-def clone(source, destination):
+def clone(source, destination, commit=None):
+    """Clone a source at its HEAD, or at the given commit."""
     if re.fullmatch(r'[\w.-]+/[\w.-]+', source):
         url = f'https://github.com/{source}.git'
     elif source.startswith('https://') or Path(source).is_absolute():
@@ -130,6 +131,8 @@ def clone(source, destination):
         raise ValueError(f'Expected a repository slug, HTTPS Git URL or absolute path: {source}')
     lazy = ['--filter=blob:none'] if '://' in url else []
     subprocess.run(['git', 'clone', '--quiet', *lazy, '--', url, str(destination)], check=True)
+    if commit:
+        subprocess.run(['git', '-c', 'advice.detachedHead=false', 'checkout', '--quiet', commit], cwd=destination, check=True)
     return destination
 
 
@@ -149,11 +152,13 @@ def listing(lines, everything, limit=20):
 
 def survey(lock, args, workdir):
     """Clone each locked source at HEAD into workdir and reselect. Returns one report per source and what blocks
-    accepting them: upstream principles the auto-drew index does not route, and routed skills no source ships."""
+    accepting them: upstream principles the auto-drew index does not route, and routed skills no source ships.
+    With args.pinned each source stays at its locked commit, so only the selection can change."""
+    pinned = getattr(args, 'pinned', False)
     previous = {name: source for source, entry in lock['sources'].items() for name in entry.get('skills', {})}
     reports = {}
     for i, (source, entry) in enumerate(lock['sources'].items()):
-        tree = clone(source, Path(workdir) / str(i))
+        tree = clone(source, Path(workdir) / str(i), entry.get('commit') if pinned else None)
         reports[source] = {'tree': tree, 'old': entry.get('commit'), 'head': git('rev-parse', 'HEAD', cwd=tree).strip(),
                            'catalog': inventory(tree), 'before': entry.get('skills', {})}
     catalogs = {source: report['catalog'] for source, report in reports.items()}
@@ -449,6 +454,9 @@ def main(argv=None):
     parser.add_argument('--lock', default=str(LOCK), help='Upstream lock to install from or review (default: bundled)')
     parser.add_argument('--accept', action='store_true', help='update: write the reviewed upstream HEADs into the lock')
     parser.add_argument('--patch', action='store_true', help='update: print the full diff of each changed skill')
+    parser.add_argument('--pinned', action='store_true',
+                        help='update: reselect at the locked commits, taking no upstream change; '
+                             'for dropping or adding a route without reviewing new upstream content')
     parser.add_argument('--prune', action='store_true',
                         help='install: remove skills from the locked sources that the lock no longer selects')
     parser.add_argument('--source', help='Local checkout of the authored bundle: install its entry skills and read its routes')

@@ -212,6 +212,26 @@ class SetupTests(unittest.TestCase):
         self.assertTrue((self.project / '.agents/skills/unused-support/SKILL.md').is_file())
         self.assertIn('selected skills unchanged', self.run_setup('update').stdout)
 
+    def test_pinned_update_drops_an_unrouted_skill_and_takes_no_upstream_change(self):
+        before = self.locked()
+        self.assertIn('retro', before[str(self.matt)]['skills'])
+        self.leaf(self.authored, 'agent-eval', 'Friction is found with its own method.')
+        self.leaf(self.matt, 'tdd', 'Changed upstream after the lock.')
+        self.leaf(self.matt, 'brand-new')
+        self.commit(self.matt, 'move')
+        result = self.run_setup('update', '--pinned')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('- retro: no longer routed or needed', result.stdout)
+        self.assertNotIn('~ tdd', result.stdout)
+        self.assertEqual(self.locked(), before)
+        result = self.run_setup('update', '--pinned', '--accept')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        after = self.locked()
+        kept = {name: skill for name, skill in before[str(self.matt)]['skills'].items() if name != 'retro'}
+        self.assertEqual(after[str(self.matt)], {'commit': before[str(self.matt)]['commit'], 'skills': kept})
+        self.assertEqual(after[str(self.pstack)], before[str(self.pstack)])
+        self.assertIn('~ tdd', self.run_setup('update').stdout)
+
     def test_mismatch_with_the_lock_fails_install(self):
         lock = json.loads(self.lock.read_text())
         lock['sources'][str(self.pstack)]['skills']['how']['computedHash'] = '0' * 64

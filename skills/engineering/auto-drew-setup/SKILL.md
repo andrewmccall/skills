@@ -63,6 +63,10 @@ copy; to change the reviewed lock for everyone, accept in a checkout of
 `andrewmccall/skills` and open a PR. Update the entry skills themselves with
 the skills CLI.
 
+`update --pinned` reselects at the locked commits and takes no upstream change.
+Use it when only the routes changed, for example to drop a skill that is no
+longer routed, so that the accept carries nothing unreviewed.
+
 Report the chosen scope, the number of locked skills installed, worker agent paths,
 any reported or pruned skills and any verification gaps. Suggest `auto-drew` in a
 fresh task. Installation provides context; the task still earns its routing.
