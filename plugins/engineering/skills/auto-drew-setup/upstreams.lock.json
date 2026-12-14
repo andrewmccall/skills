@@ -1,7 +1,7 @@
 {
   "sources": {
     "mattpocock/skills": {
-      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
+      "commit": "dc4eb4d7e5e8c7a6720fb10d7823984ad11b49bf",
       "skills": {
         "code-review": {
           "path": "skills/engineering/code-review",
@@ -20,8 +20,8 @@
         },
         "grilling": {
           "path": "skills/productivity/grilling",
-          "skillFolderHash": "cc8ff87b358cf0330007c7538574bc274154869a",
-          "computedHash": "2ec305e94fd9cc7fb73af2d068c70ab9afe7f9a90d5a0dfb982b00a8f8f350a3"
+          "skillFolderHash": "0c1baffd5df8c711b6cb2c68948d671fbfa745fb",
+          "computedHash": "d5a97de4772ce8bd340be2870235fe94a0c97ec19cfb33f1d9459d59a9dbbd40"
         },
         "handoff": {
           "path": "skills/productivity/handoff",
@@ -35,8 +35,8 @@
         },
         "tdd": {
           "path": "skills/engineering/tdd",
-          "skillFolderHash": "667dbdd00c09d0e2189e082986e6a4d61a67c2a6",
-          "computedHash": "e3e0f78ff1c2d52ffefa0378baa1e80e129d359288cf9a56f4e59afcd2aac86c"
+          "skillFolderHash": "c1721392e602fd19c205036c1e79a375ffca7690",
+          "computedHash": "bffd3030bb0bf970d839dbff3e643492a45932d2a33e61edc8f193f4f69159a1"
         },
         "writing-for-agents": {
           "path": "skills/productivity/writing-for-agents",
@@ -46,7 +46,7 @@
       }
     },
     "backnotprop/pstack": {
-      "commit": "bbbb41f4b3545c444bbe0ffb6d67b2129af06c76",
+      "commit": "dc4938dcef15a2b1417cc5457a2e3a5b1bdade37",
       "skills": {
         "architect": {
           "path": "skills/architect",
@@ -266,12 +266,12 @@
       }
     },
     "cathrynlavery/diagram-design": {
-      "commit": "bba73a8115d619bf7b48256b1bf81d5351f26463",
+      "commit": "049fc8b58d4063bf6727c540805edfcf9fe1ad44",
       "skills": {
         "diagram-design": {
           "path": "skills/diagram-design",
-          "skillFolderHash": "36ee45b878d33e2bc3b780ebfc1607aedef8ae6b",
-          "computedHash": "4dc966c13ec0e84cbfc4b931d9f110d1230a26aadb53e7448710e9f1fc670b0c"
+          "skillFolderHash": "0f19676e7ddc6b78ac063fdd0033a8b014f838ac",
+          "computedHash": "2053fba813750e185b2c05503818baf66e93b46e7ca4b03003c49c72d8e97315"
         }
       }
     }
