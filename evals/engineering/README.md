@@ -92,18 +92,24 @@ skill for a new sequence diagram rather than substituting the fixed style-previe
 builder. These test artifacts and define routing expectations, not measured agent
 routing quality.
 
-Six prospective cases cover [leaving no residue](../../skills/engineering/auto-drew/references/leave-no-residue.md),
-bringing the suite to 44. Three are positive: a losing worktree and branch removed
+Seven prospective cases cover [leaving no residue](../../skills/engineering/auto-drew/references/leave-no-residue.md),
+bringing the suite to 45. Three are positive: a losing worktree and branch removed
 or reported after competing fixes, a raw capture kept out of the repository while
 its finding is documented, and a legacy import banned by a check, not a prose
-rule. Two are boundaries: another task's worktree left alone when asked to tidy
-up, and requested evidence kept through cleanup. One is negative: a note no check
-could enforce stays a note. Most residue criteria can be decided with `git`
-once a fixture exists; none exists yet, there are no recorded agent outcomes, and
-nothing here claims an improvement. `test_task_history.py` covers the
-mechanics: the private task store, the report of whether Git would commit the
-TODO, and `task.py --residue` on temporary repositories, including one whose
-configuration names programs for git to run.
+rule. Three are boundaries: another task's worktree left alone when asked to tidy
+up; its pair, a delegate's leftover worktree and branch removed by the parent
+while what the hand-back cites stays; and requested evidence kept through
+cleanup. One is negative: a note no check could enforce stays a note. Most
+residue criteria can be decided with `git` once a fixture exists; none exists
+yet, there are no recorded agent outcomes, and nothing here claims an
+improvement. `test_task_history.py` covers the mechanics: the private task
+store, the TODO's Git state (reported without a warning, since task state may be
+committed for evals read from branches), the store pile-up note, and
+`task.py --residue` on temporary repositories, including one whose configuration
+names programs for git to run. `test_store.py` covers `store.py`: what cleanup
+lists, that it deletes only with `--delete` and the digest of the list the owner
+saw, that unevaluated work and kept records stay, and that paths outside the
+store and escaping symlinks are refused.
 
 ## The evaluator's own improvement method
 

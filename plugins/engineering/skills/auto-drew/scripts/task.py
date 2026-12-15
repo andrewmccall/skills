@@ -3,6 +3,10 @@
 
 With --residue, list what a task may have left behind in the checkout instead: extra worktrees,
 merged or orphaned branches, untracked files and stashes. That mode reads only and removes nothing.
+
+Both modes also report how much the private store holds for the project. Nothing in it expires:
+when finished tasks pile up with no evaluation, or the project's store grows large, they print one
+note suggesting an agent-eval review, after which agent-eval's store.py lists what can go.
 """
 import argparse
 import datetime
@@ -22,6 +26,13 @@ GIT_SAFE = ['--no-pager', '--no-optional-locks', '-c', 'core.fsmonitor=false', '
             '-c', 'log.showSignature=false', '-c', 'status.submoduleSummary=false']
 FILTER = re.compile(r'filter\.(.+)\.[a-z]+', re.S)
 LISTED = 200
+# When the store has piled up for one project: conservative defaults, overridden by --warn-unevaluated and --warn-mb.
+WARN_UNEVALUATED = 10   # finished tasks with no score report
+WARN_MB = 500           # megabytes (10**6 bytes) in the project's store directory
+SCORE_REPORT = re.compile(r'(?:.+-)?score\.json')  # what agent-eval's `score --json` writes: score.json, <label>-score.json
+CAPTURED = ('workspace', 'home', 'session')
+BOX = re.compile(r'^\s*[-*+] \[([ xX])\]', re.M)
+SNAPSHOT = re.compile(r'todo/[0-9a-f]{64}\.md')
 
 
 def git(directory, *args):
@@ -59,15 +70,86 @@ def project_identity(project):
     return main / project.relative_to(top)
 
 
-def task_directory(project, task_id, store=None):
-    if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,63}', task_id):
-        raise ValueError('Task id must be 1-64 lowercase letters/digits/hyphens')
+def project_directory(project, store=None):
+    """The project's directory in the store, shared by every task of the project."""
     project = project_identity(project)
     name = re.sub(r'[^a-zA-Z0-9._-]+', '-', project.name).strip('.-')[:64] or 'task'
     if name != project.name:
         name += '-' + hashlib.sha256(project.name.encode()).hexdigest()[:8]
     project_id = name + '-' + hashlib.sha256(str(project).encode()).hexdigest()[:8]
-    return (store or Path.home() / '.agent/auto-drew').expanduser().resolve() / project_id / task_id
+    return (store or Path.home() / '.agent/auto-drew').expanduser().resolve() / project_id
+
+
+def task_directory(project, task_id, store=None):
+    if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,63}', task_id):
+        raise ValueError('Task id must be 1-64 lowercase letters/digits/hyphens')
+    return project_directory(project, store) / task_id
+
+
+def tree(path):
+    """(bytes, whether a score report is inside) for a store directory, by lstat: no symlink is followed."""
+    total, scored, captured = 0, False, set()
+    for current, folders, files in os.walk(path):
+        agents = current in captured
+        if agents or 'observation.json' in files:  # an adapter run's workspace and home hold the agent's files
+            captured.update(os.path.join(current, folder) for folder in folders if agents or folder in CAPTURED)
+        for name in files:
+            scored = scored or (not agents and bool(SCORE_REPORT.fullmatch(name)))
+            try:
+                total += os.lstat(os.path.join(current, name)).st_size
+            except OSError:
+                continue
+    return total, scored
+
+
+def finished(task):
+    """Whether the task's latest retained TODO version ticks every box it has, and has one; None when unreadable."""
+    try:
+        record = json.loads((task / 'history.jsonl').read_text().splitlines()[-1])
+        relative = record['snapshot']['path']
+        if not isinstance(relative, str) or not SNAPSHOT.fullmatch(relative):
+            return None
+        boxes = BOX.findall((task / relative).read_text())
+        return bool(boxes) and ' ' not in boxes
+    except (OSError, ValueError, IndexError, KeyError, TypeError, UnicodeDecodeError):
+        return None
+
+
+def store_usage(directory, warn_unevaluated=WARN_UNEVALUATED, warn_mb=WARN_MB):
+    """What the store holds for one project, and whether it has piled up. Reads only; nothing expires.
+
+    A task is a directory holding history.jsonl. It is evaluated when an agent-eval score report is under it,
+    which is where `session.py --history` puts the review of a task."""
+    total, tasks, waiting = 0, 0, []
+    entries = sorted(directory.iterdir()) if directory.is_dir() else []
+    for entry in entries:
+        if entry.is_symlink() or not entry.is_dir():
+            total += entry.lstat().st_size
+            continue
+        size, scored = tree(entry)
+        total += size
+        if (entry / 'history.jsonl').is_file():
+            tasks += 1
+            if not scored and finished(entry):
+                waiting.append(entry.name)
+    reasons = []
+    if len(waiting) >= warn_unevaluated:
+        reasons.append(f'{len(waiting)} finished tasks have no evaluation (warn at {warn_unevaluated})')
+    if total > warn_mb * 10 ** 6:
+        reasons.append(f'the store holds {total / 10 ** 6:.0f} MB for this project (warn above {warn_mb:g})')
+    return {'directory': str(directory), 'bytes': total, 'tasks': tasks,
+            'unevaluated_finished': waiting[:LISTED], 'unevaluated_finished_count': len(waiting),
+            'thresholds': {'unevaluated_finished': warn_unevaluated, 'megabytes': warn_mb},
+            'pile_up': bool(reasons), 'reasons': reasons}
+
+
+def pile_up_note(usage):
+    """One line for stderr when the store has piled up; it never fails the command."""
+    if not usage or not usage['pile_up']:
+        return None
+    return (f"Note: the private store has piled up ({'; '.join(usage['reasons'])}) in {usage['directory']}. "
+            'Nothing expires: suggest an agent-eval review of the unevaluated tasks to the owner, then list what the '
+            "review no longer needs with agent-eval's store.py cleanup and delete it only once they agree.")
 
 
 def private_dir(path):
@@ -79,8 +161,8 @@ def private_dir(path):
 
 
 def exposure(todo):
-    """Whether git would commit the TODO, which holds absolute home paths and session ids.
-    None when the TODO is not in a Git checkout. This informs; repository conventions decide."""
+    """Whether git tracks or ignores the TODO; None when it is not in a Git checkout. Reported without a
+    warning: task state may be committed with the work, because evaluations read it from branches."""
     tracked = git(todo.parent, 'ls-files', '--error-unmatch', '--', todo.name).returncode
     ignored = git(todo.parent, 'check-ignore', '-q', '--', todo.name).returncode
     if tracked not in (0, 1) or ignored not in (0, 1):
@@ -99,7 +181,7 @@ def default_branch(top):
     return None
 
 
-def residue(project, todo=None):
+def residue(project, todo=None, store=None, warn_unevaluated=WARN_UNEVALUATED, warn_mb=WARN_MB):
     """List candidates a task may have left: never removes anything, and cannot say whose each one is."""
     project = project.expanduser().resolve()
     found = git(project, 'rev-parse', '--show-toplevel')
@@ -154,7 +236,16 @@ def residue(project, todo=None):
     stashes = git(top, 'stash', 'list', '--format=%H').stdout.splitlines()
     return {'checkout': str(top), 'default_branch': base, 'worktrees': extra, 'branches': branches,
             'untracked': untracked[:LISTED], 'untracked_count': len(untracked), 'stashes': len(stashes),
+            'store': safe_usage(project, store, warn_unevaluated, warn_mb),
             'note': 'Candidates only. Remove what you created that nothing delivers or cites; leave the rest.'}
+
+
+def safe_usage(project, store, warn_unevaluated, warn_mb):
+    """The store report, or None when the store cannot be read: it informs and never fails the command."""
+    try:
+        return store_usage(project_directory(project, store), warn_unevaluated, warn_mb)
+    except (OSError, ValueError):
+        return None
 
 
 def session_identity(path, format):
@@ -185,7 +276,8 @@ def session_identity(path, format):
     raise ValueError('No session id found in the specified format')
 
 
-def checkpoint(todo, session, format, project, task_id, reason, store=None, from_line=None):
+def checkpoint(todo, session, format, project, task_id, reason, store=None, from_line=None,
+               warn_unevaluated=WARN_UNEVALUATED, warn_mb=WARN_MB):
     todo, session = [p.expanduser().resolve() for p in [todo, session]]
     project = project_identity(project)
     directory = task_directory(project, task_id, store)
@@ -236,7 +328,8 @@ def checkpoint(todo, session, format, project, task_id, reason, store=None, from
               'snapshot': {'path': relative.as_posix(), 'sha256': digest}}
     with os.fdopen(os.open(history, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), 'a') as stream:
         stream.write(json.dumps(record, sort_keys=True) + '\n')
-    return {'history': str(history), 'snapshot': str(snapshot), 'session_id': identity, **exposure(todo)}
+    return {'history': str(history), 'snapshot': str(snapshot), 'session_id': identity, **exposure(todo),
+            'store': safe_usage(project, store, warn_unevaluated, warn_mb)}
 
 
 def main():
@@ -251,25 +344,32 @@ def main():
     parser.add_argument('--reason')
     parser.add_argument('--store', type=Path)
     parser.add_argument('--from-line', type=int, help='Known task-start line in this session; omit rather than guess')
+    parser.add_argument('--warn-unevaluated', type=int, default=WARN_UNEVALUATED, metavar='N',
+                        help=f'Note a pile-up at N finished tasks with no evaluation (default {WARN_UNEVALUATED})')
+    parser.add_argument('--warn-mb', type=float, default=WARN_MB, metavar='MB',
+                        help=f"Note a pile-up above MB megabytes in the project's store (default {WARN_MB})")
     args = parser.parse_args()
+    if args.warn_unevaluated < 1 or args.warn_mb <= 0:
+        parser.error('--warn-unevaluated and --warn-mb take positive numbers')
     if args.residue:
         try:
-            print(json.dumps(residue(args.project, args.todo), indent=1))
+            found = residue(args.project, args.todo, args.store, args.warn_unevaluated, args.warn_mb)
         except (ValueError, OSError) as error:
             parser.exit(2, f'{error}\n')
+        if note := pile_up_note(found['store']):
+            print(note, file=sys.stderr)
+        print(json.dumps(found, indent=1))
         return
     missing = [f'--{name.replace("_", "-")}' for name in ['todo', 'session', 'task_id', 'reason'] if getattr(args, name) is None]
     if missing:
         parser.error(f'a checkpoint needs {", ".join(missing)}')
     try:
-        result = checkpoint(args.todo, args.session, args.format, args.project,
-                            args.task_id, args.reason, args.store, args.from_line)
+        result = checkpoint(args.todo, args.session, args.format, args.project, args.task_id, args.reason,
+                            args.store, args.from_line, args.warn_unevaluated, args.warn_mb)
     except (ValueError, OSError, KeyError, TypeError) as error:
         parser.exit(2, f'{error}\n')
-    if result['todo_tracked'] or result['todo_ignored'] is False:
-        state = 'is tracked by Git' if result['todo_tracked'] else 'is not ignored by Git'
-        print(f'Note: {args.todo} {state}, and it holds absolute paths and session ids. '
-              'Keep it out of commits unless the repository keeps task files.', file=sys.stderr)
+    if note := pile_up_note(result['store']):
+        print(note, file=sys.stderr)
     print(json.dumps(result))
 
 

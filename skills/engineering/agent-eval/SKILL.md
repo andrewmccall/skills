@@ -113,6 +113,11 @@ comparisons beside the paired runs.
   and sends nothing; trigger probes need `--run-probes` and `--max-runs`. Read
   [schedule](references/schedule.md) before scheduling it: `print-schedule`
   prints a cron, launchd or systemd entry and installs nothing.
+- To see what the store holds, use [store.py](scripts/store.py) `usage`: size,
+  evaluated or not, and bulky items per project and task. A project piles up at
+  10 unevaluated tasks or above 500 MB; suggest a review rather than deleting
+  anything. The weekly cycle reports it too, and `cleanup` deletes only with
+  `--delete --expect` the digest of the list the owner agreed to.
 
 ## Keep the measurement honest
 
@@ -207,3 +212,10 @@ work was earned. Give the proposal, `keep` included, with matching
 regression/boundary cases when it is a change. For an authorised change, use the
 paired retest loop before claiming improvement. Keep the task's final state and
 review evidence for pickup/comparison.
+
+Then run [store.py](scripts/store.py) `cleanup` for the reviewed task and show
+the owner what it would remove (raw session copies, adapter captures, unpacked
+blind packets, experiment copies the ledger has decided) and the digest it
+prints. Once they agree to that list, run `cleanup --delete --expect <that
+digest>`; a list that has changed since deletes nothing. Nothing in the store
+expires on its own.

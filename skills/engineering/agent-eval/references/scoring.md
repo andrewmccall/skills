@@ -272,6 +272,9 @@ python3 scripts/evaluate.py --suite /path/to/suite.json run --label candidate \
   session's own records name. The hash stands for the case id, which can name the
   expected answer. A kept home can hold what the host wrote about you (Claude Code
   writes an account and a machine identifier): keep the artifacts private.
+  After the review is scored, `store.py cleanup` lists these captures (workspace,
+  home, session copies, stdout and stderr) for the owner to remove;
+  `observation.json` stays.
 - **What ran.** `capture.host_version` is the first line of `<bin> --version`,
   or null when the CLI does not answer. `capture.fixture_sha256` is a SHA-256
   over the copied tree (sorted relative paths, file bytes, symlink targets), taken
