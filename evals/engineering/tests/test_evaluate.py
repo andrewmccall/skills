@@ -306,6 +306,19 @@ class EvaluationTests(unittest.TestCase):
             script.write_text('raise RuntimeError("adapter failure")\n')
             evalmod.run_adapter(suite,f'{sys.executable} {script}',p/'failure.jsonl','failed',10,'eval skill absent')
             self.assertFalse(evalmod.read_observations(p/'failure.jsonl')[0]['complete'])
+            # A case that declares its starting state and its checks sends the fixture's path and still nothing of the rubric.
+            (p/'start').mkdir()
+            (p/'grade.py').write_text('raise SystemExit(0)\n')
+            suite['scenarios'][0].update(fixture='start', outcome_criteria=[
+                {'id':'command_preserved','kind':'intent','check':[sys.executable,'{suite_dir}/grade.py']},'only_spelling_changed'])
+            (p/'suite.json').write_text(json.dumps(suite))
+            script.write_text('import json,sys\nraw=sys.stdin.read()\nr=json.loads(raw)\n'
+                              'assert set(r)=={"schema_version","case_id","prompt","context","fixture"},sorted(r)\n'
+                              f'assert r["fixture"]=={str((p/"start").resolve())!r},r["fixture"]\n'
+                              'assert not any(word in raw for word in ["outcome_criteria","command_preserved","only_spelling_changed","grade.py","expected","ceremony_budget","forbidden","intent"]),raw\n'
+                              'print(json.dumps({"case_id":r["case_id"],"complete":False}))\n')
+            evalmod.run_adapter(suite,f'{sys.executable} {script}',p/'fixture.jsonl','blind',10,'eval skill absent',suite_path=p/'suite.json')
+            self.assertNotIn('unusable',evalmod.read_observations(p/'fixture.jsonl')[0])
 
     def test_criterion_kinds_report_pass_rates_beside_binary_success(self):
         suite, o = self.only('readme-typo')

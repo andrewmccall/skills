@@ -119,6 +119,12 @@ Before freezing, try to break each criterion:
 
 A criterion that cannot fail measures nothing: rewrite it or remove it.
 
+Where a command can decide a criterion, declare it as the criterion's `check`,
+and give a case you will rerun its starting state as a `fixture`: see
+[fixtures and checks](scoring.md#fixtures-and-checks-for-a-case-a-machine-can-start-and-decide).
+A check's verdict does not vary between judges. Keep the grader beside the suite,
+never in the fixture, and try it on the untouched fixture, where it should fail.
+
 **Motivating case.** A corpus review of one project (2026-12) judged seven merged
 tasks twice. A rubric of proxies ("merged, green, good report") passed 7/7; a
 rubric with intent and destination criteria passed 0/7, and later fixes rewrote
@@ -414,6 +420,12 @@ zero. Lower ceremony is not improvement if task success falls. Counts and
 denominators matter: one task is a diagnosis, not a reliable performance estimate.
 Use `--strict` for fully judged regression gates; unknown coverage/outcomes fail.
 
+When the suite declares checks, run
+[`evaluate.py check`](scoring.md#let-a-command-decide-a-criterion) before scoring:
+it fills those criteria from each command's exit status and leaves the rest to
+the judge. The report counts the criteria a check decided apart from those a
+judge decided.
+
 Read criterion pass rates by kind beside task success: proxies passing while
 intent or destination fail is the signature of work that merged but missed.
 `validate` warns when a rubric classifies its criteria and names no intent.
@@ -429,6 +441,11 @@ The score records the suite's fingerprint, and `compare` refuses two reports
 scored against different suites. Its report warns when the sides differ in
 profile, isolation or models, lists the cases whose outcome moved, flags a
 baseline with no headroom and names the criteria every run passed.
+
+It also pairs the two sides case by case, for task outcome, then wall minutes,
+then tokens. Read them in that order: outcomes decide, and time and tokens count
+only where outcomes are level. A difference reported as not shown is one the
+comparison could not tell from zero.
 
 Keep failed/interrupted tasks as well as successful ones. Review representative
 ordinary work and notable friction; only difficult or successful tasks cannot

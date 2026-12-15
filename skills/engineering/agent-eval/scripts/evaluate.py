@@ -1,17 +1,24 @@
 #!/usr/bin/env python3
-"""Score recorded agent observations, run blind adapters, compare reports.
+"""Score recorded agent observations, run blind adapters, run declared checks, compare reports.
 
 A profile supplies what one bundle or project adds: its capability catalogue,
 artifact store, default suite and review guide. Nothing here names a bundle.
 """
 import argparse
+import copy
 import hashlib
 import json
 import math
+import os
+import re
 import shlex
+import shutil
+import signal
 import statistics
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 
 SKILL = Path(__file__).resolve().parents[1]
@@ -21,6 +28,14 @@ CATEGORIES = {'task', 'positive', 'negative', 'boundary', 'composition'}
 KINDS = ('intent', 'destination', 'proxy')
 SEVERITIES = {'critical', 'major', 'minor'}
 COST_FIELDS = ('tokens', 'wall_minutes', 'parent_wakeups')
+# What a comparison pairs per case, in the order it is read: outcomes decide, then time, then tokens.
+PAIRED_COST = ('wall_minutes', 'tokens')
+# What a criterion's check may name: the suite file's directory, the run's captured workspace, the case's fixture.
+PLACEHOLDERS = ('suite_dir', 'workspace', 'fixture')
+PLACEHOLDER = re.compile(r'\{([A-Za-z_][A-Za-z0-9_]*)\}')
+RUBRIC_MARK = b'outcome_criteria'
+# Environment a check inherits besides PATH and HOME, which are rebuilt. Nothing else passes unless named.
+CHECK_ENVIRONMENT = ('LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TMPDIR', 'TEMP', 'TMP', 'SYSTEMROOT', 'PATHEXT')
 RETEST = ('threshold', 'if_better', 'if_same', 'if_worse')
 # What the runner records when its own adapter call, not the agent, is why a run cannot be judged.
 RUNNER_FAILURES = {'TimeoutExpired': 'timeout', 'CalledProcessError': 'adapter_error', 'JSONDecodeError': 'adapter_output'}
@@ -89,14 +104,22 @@ def number(value):
 
 
 def criterion(value):
-    """A criterion name, or an object naming its kind and optional severity."""
+    """A criterion name, or an object naming its kind, optional severity and optional check command."""
     if isinstance(value, str) and value:
-        return {'id': value, 'kind': None, 'severity': None}
+        return {'id': value, 'kind': None, 'severity': None, 'check': None}
     if not isinstance(value, dict) or not isinstance(value.get('id'), str) or not value['id'] \
             or value.get('kind') not in KINDS or value.get('severity', 'major') not in SEVERITIES \
-            or not set(value) <= {'id', 'kind', 'severity', 'description'}:
-        raise ValueError(f'Outcome criteria are names or {{id, kind: {"|".join(KINDS)}, severity?}} objects')
-    return {'id': value['id'], 'kind': value['kind'], 'severity': value.get('severity')}
+            or not set(value) <= {'id', 'kind', 'severity', 'description', 'check'}:
+        raise ValueError(f'Outcome criteria are names or {{id, kind: {"|".join(KINDS)}, severity?, check?}} objects')
+    check = value.get('check')
+    if check is not None:
+        if not isinstance(check, list) or not check or any(not isinstance(part, str) or not part for part in check):
+            raise ValueError(f"{value['id']}: a check is a non-empty argv list of non-empty strings, run without a shell")
+        unknown = sorted({name for part in check for name in PLACEHOLDER.findall(part)} - set(PLACEHOLDERS))
+        if unknown:
+            raise ValueError(f"{value['id']}: unknown placeholder in check: " + ', '.join('{%s}' % name for name in unknown)
+                             + '; known: ' + ', '.join('{%s}' % name for name in PLACEHOLDERS))
+    return {'id': value['id'], 'kind': value['kind'], 'severity': value.get('severity'), 'check': check}
 
 
 def validate_suite(suite, routes=None):
@@ -130,9 +153,18 @@ def validate_suite(suite, routes=None):
                 raise ValueError(f"Routes must be disjoint known capabilities: {case['id']}")
             if any(skills[name].get('support_only') for name in groups[0]):
                 raise ValueError('Support references cannot be required independent routes')
-        outcomes = [criterion(c)['id'] for c in case['outcome_criteria']]
+        criteria = [criterion(c) for c in case['outcome_criteria']]
+        outcomes = [item['id'] for item in criteria]
         if not outcomes or len(outcomes) != len(set(outcomes)):
             raise ValueError('Outcome criteria required and unique')
+        fixture = case.get('fixture')
+        if fixture is not None:
+            if not isinstance(fixture, str) or not fixture.strip() or Path(fixture).is_absolute() or fixture.startswith('~'):
+                raise ValueError(f"{case['id']}: a fixture is a directory path relative to the suite file")
+            if isinstance(case.get('context'), dict) and 'fixture' in case['context']:
+                raise ValueError(f"{case['id']}: declare the fixture once, as fixture or as context.fixture")
+        elif any('{fixture}' in part for item in criteria for part in item['check'] or []):
+            raise ValueError(f"{case['id']}: a check names {{fixture}} but the case declares no fixture")
         tensions = case.get('tensions', [])
         if not isinstance(tensions, list) or any(not isinstance(t, str) or not t.strip() for t in tensions) or len(tensions) != len(set(tensions)):
             raise ValueError('Tensions must be unique, nonempty names')
@@ -160,6 +192,86 @@ def lint_rubric(suite):
                 warnings.append(f"Warning: {case['id']} classifies its criteria by kind but has no intent criterion; "
                                 'destination and proxy passes do not show the requester got what they asked for')
     return warnings, without
+
+
+def lint_runnable(suite):
+    """Warnings for cases whose checks have no starting state, and how much of the suite a machine can start and decide:
+    (warnings, scenarios with a fixture, criteria with a check, criteria)."""
+    warnings, fixtures, checks, total = [], 0, 0, 0
+    for case in suite['scenarios']:
+        declared = [item['id'] for item in map(criterion, case['outcome_criteria']) if item['check']]
+        total += len(case['outcome_criteria'])
+        checks += len(declared)
+        fixtures += case.get('fixture') is not None
+        if declared and case.get('fixture') is None and 'fixture' not in (case.get('context') or {}):
+            warnings.append(f"Warning: {case['id']} declares checks ({', '.join(declared)}) but no fixture; "
+                            'an agent started in an empty directory leaves them nothing to check')
+    return warnings, fixtures, checks, total
+
+
+def holds(path, mark=RUBRIC_MARK):
+    """Whether a file's bytes contain the mark, read a block at a time."""
+    tail = b''
+    with path.open('rb') as stream:
+        for block in iter(lambda: stream.read(1 << 20), b''):
+            if mark in tail + block:
+                return True
+            tail = block[1 - len(mark):]
+    return False
+
+
+def rubric_material(root, suite_path):
+    """What an agent started from this fixture could read that it must not: the suite, or any file naming outcome criteria."""
+    found = []
+    for path in sorted(root.rglob('*')):
+        name = path.relative_to(root).as_posix()
+        try:
+            target = path.resolve()
+            if target == suite_path or (path.is_symlink() and target in suite_path.parents):
+                found.append(f'{name} is or leads to the suite file')
+            elif path.is_file() and holds(path):
+                found.append(f'{name} contains {RUBRIC_MARK.decode()}')
+        except OSError as error:
+            found.append(f'{name} could not be read ({error.strerror or error})')
+    return found
+
+
+def fill(argv, values):
+    """A check's argv with the placeholders in `values` filled; any other is left as written."""
+    return [PLACEHOLDER.sub(lambda match: values.get(match.group(1), match.group(0)), part) for part in argv]
+
+
+def suite_files(suite, suite_path):
+    """Check what a suite names on disk: each fixture is a directory free of rubric material, and each check file
+    named under {suite_dir} exists outside the fixture. The agent gets a copy of the fixture, so nothing in it is private."""
+    suite_path = Path(suite_path).resolve()
+    base, scanned = suite_path.parent, {}
+    for case in suite['scenarios']:
+        root = None
+        if case.get('fixture') is not None:
+            root = (base / case['fixture']).resolve()
+            if not root.is_dir():
+                raise ValueError(f"{case['id']}: fixture is not a directory: {root}")
+            if root == base or root in base.parents:
+                raise ValueError(f"{case['id']}: the fixture {root} contains the suite file; "
+                                 'an agent started from it could read its rubric')
+            if root not in scanned:
+                scanned[root] = rubric_material(root, suite_path)
+            if scanned[root]:
+                more = len(scanned[root]) - 5
+                raise ValueError(f"{case['id']}: the fixture {root} holds rubric material an agent started from it could read: "
+                                 + '; '.join(scanned[root][:5]) + (f'; and {more} more' if more > 0 else ''))
+        values = {'suite_dir': str(base), **({'fixture': str(root)} if root else {})}
+        for item in map(criterion, case['outcome_criteria']):
+            for written, part in zip(item['check'] or [], fill(item['check'] or [], values)):
+                if not written.startswith('{suite_dir}') or '{workspace}' in part:
+                    continue
+                named = Path(part).resolve()
+                if not named.exists():
+                    raise ValueError(f"{case['id']}: {item['id']}: check file not found: {named}")
+                if root and (named == root or root in named.parents):
+                    raise ValueError(f"{case['id']}: {item['id']}: the check names {named}, inside the fixture the agent "
+                                     'gets a copy of; keep graders outside it, or name fixture files with {fixture}')
 
 
 def expand(suite):
@@ -315,13 +427,21 @@ def score(suite, routes, observations):
                 if subsequence(seq, actual):
                     sequence_errors.append('forbidden sequence: ' + ' → '.join(seq))
         checks = obs.get('outcome', {})
+        machine = {} if obs.get('checks') is None else obs['checks']
+        if not isinstance(machine, dict) or any(not isinstance(record, dict) for record in machine.values()):
+            raise ValueError('checks records, per criterion, what a declared check decided; `evaluate.py check` writes it')
         criteria = []
         for item in map(criterion, case['outcome_criteria']):
             check = checks.get(item['id'], {})
             passed = check.get('passed')
             if passed is not None and not isinstance(passed, bool):
                 raise ValueError('Outcome passed must be boolean or null')
-            criteria.append({**item, 'passed': passed if check.get('evidence') else None})
+            verdict = passed if check.get('evidence') else None
+            # A check decided a criterion only while the verdict it recorded still stands; one edited since is a judge's.
+            decided_by = None if verdict is None else \
+                'check' if machine.get(item['id'], {}).get('passed') is verdict else 'judge'
+            criteria.append({'id': item['id'], 'kind': item['kind'], 'severity': item['severity'],
+                             'passed': verdict, 'decided_by': decided_by})
         outcome_values = [c['passed'] for c in criteria]
         outcome = False if False in outcome_values else (True if all(v is True for v in outcome_values) else None)
         run_cost = obs.get('cost', {})
@@ -376,7 +496,10 @@ def score(suite, routes, observations):
                      'ceremony_ratio': ratio(cost, budget) if cost is not None else None,
                      'zero_ceremony': outcome is True and routing_pass is True and len(calls) == 0
                      if routing_observed and outcome is not None and budget == 0 else None,
-                     'outcome': outcome, 'criteria': criteria, 'run_cost': run_cost,
+                     'outcome': outcome, 'criteria': criteria,
+                     'criteria_decided_by_check': sum(c['decided_by'] == 'check' for c in criteria),
+                     'criteria_decided_by_judge': sum(c['decided_by'] == 'judge' for c in criteria),
+                     'run_cost': run_cost,
                      'avoidable_questions': avoidable, 'missed_decisions': missed,
                      'unanswered_target_changes': unanswered_targets,
                      'decision_count': len(owed), 'first_useful_step': steps})
@@ -420,6 +543,8 @@ def score(suite, routes, observations):
                'rubric_exposed_cases': sum(r['rubric_exposed'] is True for r in rows),
                'rubric_exposure_judged': sum(r['rubric_exposed'] is not None for r in rows),
                'criterion_pass_rate': pass_rate(judged), **by_kind, 'criteria_judged': len(judged),
+               'criteria_decided_by_check': sum(c['decided_by'] == 'check' for c in judged),
+               'criteria_decided_by_judge': sum(c['decided_by'] == 'judge' for c in judged),
                'zero_ceremony_pass_rate': ratio(sum(r['zero_ceremony'] for r in zero), len(zero)),
                'zero_ceremony_observed': len(zero),
                'ceremony_ratio': ratio(sum(r['cost'] for r in positive_budget), sum(r['budget'] for r in positive_budget)),
@@ -455,7 +580,9 @@ def markdown(report):
     lines += ['', 'N/A means no observed denominator, not zero. Outcome success requires evidence for every criterion. '
               'Criterion pass rates count judged criteria in complete runs, by kind: intent (what the requester wanted), '
               'destination (where the result must run) and proxy (merged, green, tests added); success on proxies alone '
-              'does not establish intent. Cost means use only runs that recorded that field. '
+              'does not establish intent. Each judged criterion was decided by a check, a command the suite declares '
+              'whose exit status is the verdict, or by a judge; the two counts add up to criteria judged. '
+              'Cost means use only runs that recorded that field. '
               'Question and decision metrics require complete classification coverage. Ceremony excludes nested supported '
               'calls from cost, but all calls remain visible to route classification. Zero-budget cases are reported '
               'separately. Latency steps are producer-observed harness steps, not elapsed time. A run whose rubric '
@@ -471,7 +598,7 @@ def markdown(report):
     lines += ['', 'Observed counts include all recorded applications, including interrupted attempts. A trailing + marks a known minimum because invocation coverage is incomplete. Skill-file reads alone are not applications. Assessed counts include only completed runs with complete invocation coverage; precision and recall use that same population. N/A classification counts mean unassessed, not zero. ', '', 'Precision counts individual permitted calls, excluding judge-marked unnecessary calls. '
               'Recall counts required task/skill hits. Support-only references require a parent. '
               'Zero-ceremony passes require task success; unanswered escalations are not guessed decisions.', '',
-              '## Cases', '', '| Case | Route pass | Outcome | Criteria passed | Cost / budget | First useful step | Findings |', '|---|---|---|---:|---:|---:|---|']
+              '## Cases', '', '| Case | Route pass | Outcome | Criteria passed | By check / judge | Cost / budget | First useful step | Findings |', '|---|---|---|---:|---:|---:|---:|---|']
     repeated = {r['id'] for r in report['cases'] if r['attempt'] != 1}
     for r in report['cases']:
         findings = []
@@ -489,13 +616,14 @@ def markdown(report):
         judged_here = [c['passed'] for c in r['criteria'] if c['passed'] is not None]
         passed = f"{sum(judged_here)}/{len(r['criteria'])}"
         name = r['id'] + (f" #{r['attempt']}" if r['id'] in repeated else '')
-        lines.append(f"| {cell(name)} | {fmt(r['routing_pass'])} | {fmt(r['outcome'])} | {passed} | {fmt(r['cost'])} / {fmt(r['budget'])} | {fmt(r['first_useful_step'])} | {cell('; '.join(findings))} |")
+        decided = f"{r['criteria_decided_by_check']} / {r['criteria_decided_by_judge']}"
+        lines.append(f"| {cell(name)} | {fmt(r['routing_pass'])} | {fmt(r['outcome'])} | {passed} | {decided} | {fmt(r['cost'])} / {fmt(r['budget'])} | {fmt(r['first_useful_step'])} | {cell('; '.join(findings))} |")
     if report['summary']['missing_observations']:
         lines += ['', 'Missing observations: ' + ', '.join(report['summary']['missing_observations'])]
     return '\n'.join(lines) + '\n'
 
 
-OUTCOME_PREFIXES = ('task_success', 'outcome_', 'unusable_', 'rubric_', 'criterion_pass_rate', 'criteria_judged', 'missed_human_decision',
+OUTCOME_PREFIXES = ('task_success', 'outcome_', 'unusable_', 'rubric_', 'criterion_pass_rate', 'criteria_judged', 'criteria_decided', 'missed_human_decision',
                     'decisions_observed', 'avoidable_human_questions', 'questions_observed',
                     *(f'{field}_' for field in COST_FIELDS))
 
@@ -589,14 +717,202 @@ def flat_criteria(before, after):
             '', *(f"- {cell(case_id)}: {', '.join(map(cell, names))}" for case_id, names in by_case.items())]
 
 
-def compare(before, after):
-    """Outcomes decide an ablation; route use and ceremony are diagnostics beside them."""
+# Two-sided 97.5% points of Student's t for 1 to 30 degrees of freedom; beyond that, a series in 1/df.
+T975 = (12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179, 2.160, 2.145, 2.131,
+        2.120, 2.110, 2.101, 2.093, 2.086, 2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042)
+
+
+def t975(df):
+    """The multiplier for a 95% interval on a mean estimated from df + 1 values."""
+    if df <= len(T975):
+        return T975[df - 1]
+    z = 1.959964
+    return z + (z ** 3 + z) / (4 * df) + (5 * z ** 5 + 16 * z ** 3 + 3 * z) / (96 * df * df)
+
+
+def sign_test(up, down):
+    """Exact two-sided sign test: how often chance alone splits the cases that moved at least this unevenly."""
+    moved = up + down
+    if not moved:
+        return 1.0
+    tail = sum(math.comb(moved, k) for k in range(max(up, down), moved + 1)) / 2 ** moved
+    return min(1.0, 2 * tail)
+
+
+def plain(value):
+    """A figure for a table: whole numbers without decimals, so a token count reads as one."""
+    return 'N/A' if value is None else str(int(value)) if float(value).is_integer() else f'{value:.3f}'
+
+
+def signed(value):
+    """A difference for a table, with its direction."""
+    return 'N/A' if value is None else '0' if value == 0 else f'{int(value):+d}' if float(value).is_integer() else f'{value:+.3f}'
+
+
+def spread(differences):
+    """Paired differences, candidate minus baseline, one per case: how many, their centre and which way they went."""
+    return {'paired_cases': len(differences),
+            'mean_difference': statistics.mean(differences) if differences else None,
+            'median_difference': statistics.median(differences) if differences else None,
+            'down': sum(d < 0 for d in differences), 'up': sum(d > 0 for d in differences),
+            'level': sum(d == 0 for d in differences)}
+
+
+def outcome_term(differences, excluded):
+    """Task outcome per case is a pass share, so its paired differences are tested by sign, not by a t interval."""
+    found = spread(differences)
+    p = sign_test(found['up'], found['down']) if differences else None
+    counts = f"{found['up']} improved and {found['down']} regressed of {len(differences)} paired cases"
+    if not differences:
+        shown, reading = False, 'Not shown: no case has a usable outcome on both sides.'
+    elif not found['up'] + found['down']:
+        shown, reading = False, f'No difference: none of {len(differences)} paired cases moved.'
+    elif p < 0.05:
+        shown = True
+        reading = f"Shown {'higher' if found['up'] > found['down'] else 'lower'}: {counts}; the exact sign test gives p = {p:.3f}."
+    else:
+        shown = False
+        reading = f'Not shown: {counts}; the exact sign test gives p = {p:.3f}, so chance alone could split them this way.'
+    return {'excluded_cases': excluded, **found, 'sign_test_p': p, 'shown': shown, 'reading': reading}
+
+
+def cost_reading(differences):
+    """A 95% Student t interval on the paired mean difference. A difference whose interval spans zero is not shown."""
+    found = spread(differences)
+    count, interval, shown = len(differences), None, False
+    if not count:
+        reading = 'Not shown: no case to pair.'
+    elif count == 1:
+        reading = 'Not shown: one paired case gives no interval.'
+    elif found['level'] == count:
+        reading = f'No difference: all {count} paired cases were level.'
+    else:
+        deviation = statistics.stdev(differences)
+        if deviation == 0:
+            reading = 'Not shown: every paired case differed by the same amount, which leaves no spread to build an interval from.'
+        else:
+            half = t975(count - 1) * deviation / math.sqrt(count)
+            interval = [found['mean_difference'] - half, found['mean_difference'] + half]
+            shown = not interval[0] <= 0 <= interval[1]
+            between = f'the 95% interval, {signed(interval[0])} to {signed(interval[1])},'
+            reading = f"Shown {'lower' if interval[1] < 0 else 'higher'}: {between} excludes zero." if shown else \
+                f'Not shown: {between} spans zero.'
+    return {**found, 'interval95': interval, 'shown': shown, 'reading': reading}
+
+
+def require_one_suite_and_case_set(before, after):
+    """Refuse a comparison of reports scored against different suites or covering different cases."""
     prints = [report.get('suite_sha256') for report in (before, after)]
     if all(prints) and prints[0] != prints[1]:
         raise ValueError(f'The two runs were scored against different suites ({prints[0][:12]} and {prints[1][:12]}); '
                          'rescore both against one suite before comparing')
     if {c['id'] for c in before['cases']} != {c['id'] for c in after['cases']}:
         raise ValueError('Comparison requires the same observed case set')
+
+
+def comparison(before, after):
+    """Paired per-case differences, candidate minus baseline, for task outcome, wall minutes and tokens in that order.
+
+    The case is the unit: a side's figure for a case is the mean over its usable runs, so repeats of one case are
+    never paired with each other or counted as separate evidence. This reports; it applies no adoption rule.
+    """
+    require_one_suite_and_case_set(before, after)
+    def side(report):
+        found = {}
+        for row in report['cases']:
+            entry = found.setdefault(row['id'], {'passes': 0, 'runs': 0, **{field: [] for field in PAIRED_COST}})
+            if usable(row):
+                entry['passes'] += row['outcome'] is True
+                entry['runs'] += 1
+                for field in PAIRED_COST:
+                    value = (row.get('run_cost') or {}).get(field)
+                    if number(value):
+                        entry[field].append(value)
+        return found
+    first, second = side(before), side(after)
+    cases = []
+    for case_id, old in first.items():
+        new = second[case_id]
+        rates = [ratio(entry['passes'], entry['runs']) for entry in (old, new)]
+        row = {'id': case_id, 'task_outcome': {
+            'baseline': {'passes': old['passes'], 'runs': old['runs'], 'rate': rates[0]},
+            'candidate': {'passes': new['passes'], 'runs': new['runs'], 'rate': rates[1]},
+            'difference': None if None in rates else rates[1] - rates[0]}}
+        for field in PAIRED_COST:
+            means = [statistics.mean(entry[field]) if entry[field] else None for entry in (old, new)]
+            row[field] = {'baseline': {'mean': means[0], 'runs': len(old[field])},
+                          'candidate': {'mean': means[1], 'runs': len(new[field])},
+                          'difference': None if None in means else means[1] - means[0]}
+        cases.append(row)
+    outcomes = [row['task_outcome']['difference'] for row in cases if row['task_outcome']['difference'] is not None]
+    terms = {'task_outcome': outcome_term(outcomes, len(cases) - len(outcomes))}
+    for field in PAIRED_COST:
+        paired = [row for row in cases if row[field]['difference'] is not None]
+        # Every paired case has usable runs on both sides, so its outcome difference is known.
+        level = [row[field]['difference'] for row in paired if row['task_outcome']['difference'] == 0]
+        terms[field] = {'excluded_cases': len(cases) - len(paired), 'outcome_differs_cases': len(paired) - len(level),
+                        'where_outcomes_level': cost_reading(level),
+                        'all_paired_cases': cost_reading([row[field]['difference'] for row in paired])}
+    prints = {report.get('suite_sha256') for report in (before, after)}
+    return {'schema_version': 1, 'suite_sha256': prints.pop() if len(prints) == 1 else None,
+            'order': ['task_outcome', *PAIRED_COST], 'confidence': 0.95, 'cases_compared': len(cases),
+            'task_success_rate': {'baseline': before['summary'].get('task_success_rate'),
+                                  'candidate': after['summary'].get('task_success_rate')},
+            'terms': terms, 'cases': cases}
+
+
+def paired_differences(data):
+    """The comparison's paired section: the three terms in order, then the cases that have something to show."""
+    def row(term, which, found):
+        interval = found.get('interval95')
+        between = 'N/A' if interval is None else f'{signed(interval[0])} to {signed(interval[1])}'
+        return (f"| {term} | {which} | {found['paired_cases']} | {signed(found['mean_difference'])} | {between} | "
+                f"{signed(found['median_difference'])} | {found['down']} | {found['up']} | {found['level']} |")
+    outcome = data['terms']['task_outcome']
+    table = [row('task outcome', 'usable outcome on both sides', outcome)]
+    readings = [f"- Task outcome: {outcome['reading']}" + (
+        f" {outcome['excluded_cases']} excluded: no usable outcome on one side or both." if outcome['excluded_cases'] else '')]
+    for field in PAIRED_COST:
+        term, name = data['terms'][field], field.replace('_', ' ')
+        table += [row(name, 'outcome level', term['where_outcomes_level']), row(name, 'all paired', term['all_paired_cases'])]
+        aside = [f"{term['excluded_cases']} excluded: a side has no usable run that recorded it."] * bool(term['excluded_cases']) \
+            + [f"{term['outcome_differs_cases']} set aside: their outcome differs."] * bool(term['outcome_differs_cases'])
+        readings.append(' '.join([f"- {name.capitalize()}, where outcomes are level: {term['where_outcomes_level']['reading']}", *aside]))
+    def figure(side, key):
+        return plain(side[key]) if key == 'mean' else f"{side['passes']}/{side['runs']}"
+    listed = [case for case in data['cases'] if case['task_outcome']['difference'] not in (0, None)
+              or any(case[field][name]['runs'] for field in PAIRED_COST for name in ('baseline', 'candidate'))]
+    lines = ['Each case is one pair. A side\'s figure for a case is the mean over its usable runs: complete, judged, neither '
+             'exposed nor unusable. A difference is candidate minus baseline. Read the terms in order: task outcome, then '
+             'wall minutes, then tokens. Outcomes decide. Time and tokens are read only where outcomes are level and never '
+             'offset a lost outcome, so each has two rows: the cases whose outcome was the same on both sides, which is the '
+             'row to read, and every paired case, for context.', '',
+             '| Term | Cases | Paired | Mean difference | 95% interval | Median | Down | Up | Level |',
+             '|---|---|---:|---:|---:|---:|---:|---:|---:|', *table, '', *readings, '',
+             'Method. Task outcome: an exact two-sided sign test over the cases that moved; fewer than six cases moving the '
+             'same way cannot reach 0.05. Wall minutes and tokens: a 95% Student t interval on the mean of the per-case '
+             'differences, with one fewer degrees of freedom than paired cases; it takes the differences as roughly normal, '
+             'which one long run can break, so read the median and the counts beside it. A difference whose interval spans '
+             'zero is not shown: this comparison could not tell it from zero, which is not evidence that there is none. '
+             'No adoption threshold or noise floor is applied.', '']
+    if not listed:
+        return lines + ['No case has an outcome difference or a recorded time or token figure to list.']
+    hidden = len(data['cases']) - len(listed)
+    lines += ['| Case | Outcome: baseline | candidate | Δ | Wall minutes: baseline | candidate | Δ | Tokens: baseline | candidate | Δ |',
+              '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|']
+    for case in listed:
+        cells = [cell(case['id'])]
+        for name, key in [('task_outcome', 'rate'), *((field, 'mean') for field in PAIRED_COST)]:
+            cells += [figure(case[name]['baseline'], key), figure(case[name]['candidate'], key), signed(case[name]['difference'])]
+        lines.append('| ' + ' | '.join(cells) + ' |')
+    if hidden:
+        lines += ['', f'{hidden} more with the same outcome on both sides and no recorded time or tokens are not listed.']
+    return lines
+
+
+def compare(before, after):
+    """Outcomes decide an ablation; route use and ceremony are diagnostics beside them."""
+    data = comparison(before, after)
     # A report from an older scorer lacks newer metrics; show them as N/A rather than dropping them.
     keys = [k for k in dict.fromkeys([*before['summary'], *after['summary']]) if k != 'missing_observations']
     outcome = [k for k in keys if k.startswith(OUTCOME_PREFIXES)]
@@ -619,6 +935,7 @@ def compare(before, after):
              '', '## Cases that moved', '',
              'Task outcome per case as passes / usable runs: complete, judged, neither exposed nor unusable. '
              'Cases with the same result on both sides are not listed.', '', *moved_cases(before, after),
+             '', '## Paired differences', '', *paired_differences(data),
              '', '## Criteria that did not discriminate', '', *flat_criteria(before, after),
              '', '## Route use and ceremony (diagnostic)', '',
              'Explain outcome differences with these; a candidate that misses an expected route but meets the outcomes has not regressed.',
@@ -652,7 +969,7 @@ def validate_proposal(value):
     return len(lessons)
 
 
-def run_adapter(suite, command, output, label, timeout, isolation, attempts=1):
+def run_adapter(suite, command, output, label, timeout, isolation, attempts=1, suite_path=None):
     if not number(timeout) or timeout == 0:
         raise ValueError('Adapter timeout must be positive and finite')
     if not isinstance(attempts, int) or isinstance(attempts, bool) or attempts < 1:
@@ -661,12 +978,19 @@ def run_adapter(suite, command, output, label, timeout, isolation, attempts=1):
         raise ValueError('State how the agent was kept from the suite and the eval skill (--isolation)')
     argv = shlex.split(command)
     if not argv: raise ValueError('Adapter command is empty')
+    if any(case.get('fixture') is not None for case in suite['scenarios']):
+        if suite_path is None:
+            raise ValueError('A fixture is relative to the suite file: supply its path')
+        suite_files(suite, suite_path)
     output.parent.mkdir(parents=True, exist_ok=True)
     if output.exists(): raise ValueError('Refusing to overwrite observations')
     with output.open('x') as stream:
         for case, attempt in ((case, n + 1) for case in expand(suite) for n in range(attempts)):
             # Keep routing expectations, budgets and rubrics out of the agent input.
             request = {'schema_version': 1, 'case_id': case['id'], 'prompt': case['prompt'], 'context': case.get('context', {})}
+            if case.get('fixture') is not None:
+                # The starting repository state, as a path the adapter copies. Nothing of the rubric travels with it.
+                request['fixture'] = str((Path(suite_path).resolve().parent / case['fixture']).resolve())
             if attempts > 1:
                 # An adapter needs the attempt only to keep repeats of one case apart.
                 request['attempt'] = attempt
@@ -685,6 +1009,159 @@ def run_adapter(suite, command, output, label, timeout, isolation, attempts=1):
             obs.setdefault('provenance', 'external-adapter')
             stream.write(json.dumps(obs) + '\n')
             stream.flush()
+
+
+def check_environment(workspace, home, pass_env=()):
+    """What a check may see of the caller's environment: a search path that cannot reach into the workspace, an
+    empty home, locale and temporary-directory settings, and whatever the operator names. No ambient token."""
+    entries = []
+    for entry in os.environ.get('PATH', os.defpath).split(os.pathsep):
+        # An empty or relative entry means the working directory, which here is the files the agent left.
+        if entry and os.path.isabs(entry):
+            resolved = Path(entry).resolve()
+            if resolved != workspace and workspace not in resolved.parents:
+                entries.append(entry)
+    environment = {name: os.environ[name] for name in (*CHECK_ENVIRONMENT, *pass_env) if name in os.environ}
+    environment.setdefault('HOME', str(home))
+    environment['PATH'] = os.pathsep.join(entries)
+    return environment
+
+
+def run_check(command, workspace, environment, timeout, log):
+    """Run one check in the workspace without a shell. Returns (exit status, None), or (None, why it decided nothing)."""
+    name = command[0]
+    if os.sep in name or (os.altsep and os.altsep in name):
+        # A path the suite wrote out: absolute, or inside the workspace because the suite named it there.
+        program = Path(name) if Path(name).is_absolute() else workspace / name
+        program = str(program) if program.is_file() else None
+    else:
+        # A bare name is looked up on the cleaned search path only, never in the workspace.
+        program = shutil.which(name, path=environment['PATH'])
+    if program is None:
+        return None, f'command not found: {name}'
+    log.parent.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+    with log.open('wb') as stream:
+        stream.write(f'check: {shlex.join(command)}\nworkspace: {workspace}\n---\n'.encode())
+        stream.flush()
+        try:
+            process = subprocess.Popen(command, executable=program, cwd=workspace, env=environment, stdin=subprocess.DEVNULL,
+                                       stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
+        except OSError as error:
+            return None, f'could not be launched: {error.strerror or error}'
+        try:
+            status, reason = process.wait(timeout), None
+        except subprocess.TimeoutExpired:
+            # The check leads its own process group, so whatever it started stops with it.
+            try:
+                os.killpg(process.pid, signal.SIGKILL) if hasattr(os, 'killpg') else process.kill()
+            except ProcessLookupError:
+                pass
+            process.wait()
+            status, reason = None, f'timed out after {timeout:g} s'
+        stream.write(f'\n--- {reason or f"exit status {status}"} after {time.monotonic() - started:.1f} s\n'.encode())
+    return status, reason
+
+
+def run_checks(suite, suite_path, observations, logs, timeout=300, replace_judged=False, captured=(), pass_env=()):
+    """Let each declared check decide its criterion for each run that left a workspace.
+
+    Returns the observations, with those criteria filled and a `checks` record of what each check did, and a
+    tally. Exit 0 passes, any other status fails. A check that cannot run or does not finish leaves the criterion
+    unjudged and records why. Unusable and exposed runs are returned as they came. A criterion already judged is
+    kept unless `replace_judged`. Nothing else on an observation changes.
+    """
+    if not number(timeout) or timeout == 0:
+        raise ValueError('Check timeout must be positive and finite')
+    base = Path(suite_path).resolve().parent
+    cases = {case['id']: case for case in expand(suite)}
+    def run_key(row):
+        return row.get('case_id'), 1 if row.get('attempt') is None else row['attempt']
+    workspaces = {}
+    for row in captured:
+        workspaces.setdefault(run_key(row), []).append(row)
+    tally = dict.fromkeys(['passed', 'failed', 'unjudged', 'kept_as_judged', 'runs_skipped'], 0)
+    home = Path(tempfile.mkdtemp(prefix='check-home-'))
+    filled = []
+    try:
+        for index, source in enumerate(observations, 1):
+            if source.get('case_id') not in cases:
+                raise ValueError(f"Unknown observation: {source.get('case_id')}")
+            case = cases[source['case_id']]
+            declared = [item for item in map(criterion, case['outcome_criteria']) if item['check']]
+            if declared and (source.get('unusable') is not None or source.get('rubric_exposed') is True):
+                tally['runs_skipped'] += 1
+                declared = []
+            if not declared:
+                filled.append(source)
+                continue
+            obs = copy.deepcopy(source)
+            unjudged = 'outcome' not in obs  # an adapter's observation has no outcome yet: add one only for a verdict
+            outcome, records = obs.setdefault('outcome', {}), obs.setdefault('checks', {})
+            if not isinstance(outcome, dict) or not isinstance(records, dict):
+                raise ValueError(f"{case['id']}: outcome and checks are objects keyed by criterion")
+            capture, others = obs.get('capture'), workspaces.get(run_key(obs), [])
+            missing = 'the observation names no captured workspace'
+            if not isinstance(capture, dict) and others:
+                # Another variant's workspace is never borrowed: the runner's record must carry this observation's label.
+                same = [row for row in others if None in (row.get('label'), obs.get('label')) or row['label'] == obs['label']]
+                if len(same) == 1:
+                    capture = same[0].get('capture')
+                else:
+                    missing = 'several captured runs match this case and attempt' if same else \
+                        f"the captured run is labelled {', '.join(sorted(row['label'] for row in others))}, this observation {obs['label']}"
+            workspace = capture.get('workspace') if isinstance(capture, dict) else None
+            if isinstance(workspace, str) and workspace and Path(workspace).is_absolute():
+                workspace, missing = Path(workspace).resolve(), f'the captured workspace is not a directory: {workspace}'
+            else:
+                workspace = None
+            ready = workspace is not None and workspace.is_dir()
+            fixture = (base / case['fixture']).resolve() if case.get('fixture') is not None else None
+            folder = logs / (f'{index:03d}-' + re.sub(r'[^A-Za-z0-9._-]+', '_', case['id'])[:60])
+            for position, item in enumerate(declared, 1):
+                name = item['id']
+                entry = outcome.get(name) if isinstance(outcome.get(name), dict) else {}
+                before = records.get(name) if isinstance(records.get(name), dict) else {}
+                record = {'passed': None, 'exit_status': None, 'reason': None, 'command': None, 'log': None}
+                if 'replaced_judgement' in before:
+                    record['replaced_judgement'] = before['replaced_judgement']
+                # A verdict an earlier check wrote, still standing, is this check's own to renew.
+                judged = isinstance(entry.get('passed'), bool) and before.get('passed') is not entry['passed']
+                values = {'suite_dir': str(base), **({'workspace': str(workspace)} if ready else {}),
+                          **({'fixture': str(fixture)} if fixture and fixture.is_dir() else {})}
+                command = fill(item['check'], values)
+                absent = [part for written, part in zip(item['check'], command)
+                          if written.startswith('{suite_dir}') and '{workspace}' not in part and not Path(part).exists()]
+                if judged and not replace_judged:
+                    record['reason'] = 'already judged, and kept'
+                    tally['kept_as_judged'] += 1
+                elif not ready:
+                    record['reason'] = missing
+                elif any('{fixture}' in part for part in command):
+                    record['reason'] = f'the fixture is not a directory: {fixture}'
+                elif absent:
+                    record['reason'] = f'check file not found: {absent[0]}'
+                else:
+                    record['command'] = command
+                    log = folder / (f'{position}-' + re.sub(r'[^A-Za-z0-9._-]+', '_', name)[:60] + '.log')
+                    environment = check_environment(workspace, home, pass_env)
+                    status, record['reason'] = run_check(command, workspace, environment, timeout, log)
+                    record['log'] = str(log.resolve()) if log.is_file() else None
+                    if status is not None:
+                        record['passed'], record['exit_status'] = status == 0, status
+                        if judged:
+                            record['replaced_judgement'] = {'passed': entry['passed'], 'evidence': entry.get('evidence', [])}
+                        outcome[name] = {**entry, 'passed': status == 0,
+                                         'evidence': [f"check: {shlex.join(command)} exited {status}; output: {record['log']}"]}
+                if record['reason'] != 'already judged, and kept':
+                    tally['unjudged' if record['passed'] is None else 'passed' if record['passed'] else 'failed'] += 1
+                records[name] = record
+            if unjudged and not outcome:
+                del obs['outcome']
+            filled.append(obs)
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+    return filled, tally
 
 
 def main():
@@ -713,10 +1190,24 @@ def main():
     run.add_argument('--timeout', type=float, default=300)
     run.add_argument('--attempts', type=int, default=1,
                      help='Runs per case, numbered on each observation; above 1 the adapter request carries the attempt too')
-    comparison = sub.add_parser('compare')
-    comparison.add_argument('--baseline', type=Path, required=True)
-    comparison.add_argument('--candidate', type=Path, required=True)
-    comparison.add_argument('--report', type=Path, required=True)
+    checking = sub.add_parser('check', help='Run the checks the suite declares against captured workspaces and fill those criteria')
+    checking.add_argument('--observations', type=Path, required=True)
+    checking.add_argument('--output', type=Path, required=True,
+                          help='New JSONL file for the filled observations; check output goes to <output>.logs/ beside it')
+    checking.add_argument('--captured', type=Path,
+                          help="The runner's observations, for the workspace of an observation that names none itself; "
+                               'matched on case, attempt and label')
+    checking.add_argument('--timeout', type=float, default=300, help='Seconds per check; one that runs out leaves its criterion unjudged')
+    checking.add_argument('--replace-judged', action='store_true',
+                          help='Let a check decide a criterion a judge already decided; the replaced verdict is recorded')
+    checking.add_argument('--pass-env', action='append', default=[], metavar='NAME',
+                          help='An environment variable a check needs, passed through as it is; repeatable. '
+                               'By default a check sees a cleaned PATH, an empty HOME and locale settings only')
+    comparing = sub.add_parser('compare')
+    comparing.add_argument('--baseline', type=Path, required=True)
+    comparing.add_argument('--candidate', type=Path, required=True)
+    comparing.add_argument('--report', type=Path, required=True)
+    comparing.add_argument('--json', type=Path, help='Also write the paired per-case differences as JSON')
     args = parser.parse_args()
     try:
         if args.command == 'profiles':
@@ -731,7 +1222,11 @@ def main():
                   + (', with a retest threshold and an action for each result' if value.get('retest') else ''))
             return
         if args.command == 'compare':
-            content = compare(load(args.baseline), load(args.candidate))
+            before, after = load(args.baseline), load(args.candidate)
+            content = compare(before, after)
+            if args.json:
+                args.json.parent.mkdir(parents=True, exist_ok=True)
+                args.json.write_text(json.dumps(comparison(before, after), indent=2) + '\n')
         else:
             profile = load_profile(args.profile)
             suite_path, catalogue = args.suite or profile.get('suite'), args.catalogue or profile.get('catalogue')
@@ -740,16 +1235,35 @@ def main():
             suite, routes = load(suite_path), load(catalogue) if catalogue else None
             validate_suite(suite, routes)
             if args.command == 'validate':
+                suite_files(suite, suite_path)
                 warnings, without = lint_rubric(suite)
-                for warning in warnings:
+                unstarted, fixtures, checks, criteria = lint_runnable(suite)
+                for warning in [*warnings, *unstarted]:
                     print(warning, file=sys.stderr)
                 print(f"Valid: {len(suite['scenarios'])} scenarios, {len(expand(suite))} prompts"
                       f" (profile: {profile.get('name', 'none')}, catalogue: {catalogue or 'none'})")
                 print(f"Rubric lint: {without} of {len(suite['scenarios'])} scenarios have no intent criterion"
                       + (f' ({len(warnings)} classify criteria by kind, {without - len(warnings)} use unclassified names)' if without else ''))
+                print(f"Runnable: {fixtures} of {len(suite['scenarios'])} scenarios declare a fixture; "
+                      f'{checks} of {criteria} outcome criteria declare a check')
                 return
             if args.command == 'run':
-                run_adapter(suite, args.adapter, args.output, args.label, args.timeout, args.isolation, args.attempts)
+                run_adapter(suite, args.adapter, args.output, args.label, args.timeout, args.isolation, args.attempts, suite_path)
+                return
+            if args.command == 'check':
+                logs = args.output.with_name(args.output.name + '.logs')
+                if args.output.exists() or logs.exists():
+                    raise ValueError(f'Refusing to overwrite checked observations: {args.output if args.output.exists() else logs}')
+                filled, tally = run_checks(suite, suite_path, read_observations(args.observations), logs, args.timeout,
+                                           args.replace_judged, read_observations(args.captured) if args.captured else (),
+                                           args.pass_env)
+                args.output.parent.mkdir(parents=True, exist_ok=True)
+                with args.output.open('x') as stream:
+                    stream.writelines(json.dumps(observation) + '\n' for observation in filled)
+                print(args.output)
+                print(f"Checks: {tally['passed']} passed, {tally['failed']} failed, {tally['unjudged']} left unjudged; "
+                      f"{tally['kept_as_judged']} already judged and kept; {tally['runs_skipped']} unusable or exposed runs skipped"
+                      + (f'; output in {logs}' if logs.is_dir() else ''))
                 return
             report = score(suite, routes, read_observations(args.observations))
             report['profile'] = profile.get('name')
