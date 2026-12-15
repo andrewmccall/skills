@@ -27,6 +27,13 @@ SKILL = Path(__file__).resolve().parents[1]
 DEFAULT_STORE = '.agent/agent-eval'  # under the home directory
 PROFILE_PATHS = ('store', 'catalogue', 'suite', 'guide')
 CATEGORIES = {'task', 'positive', 'negative', 'boundary', 'composition'}
+# A case's place in its life: drafted from a session, in use, or kept for the record and no longer run.
+STATUSES = ('candidate', 'active', 'retired')
+# Which side of a protected split a case is on: a proposer may read train cases; held-out ones reach it as scores only.
+SPLITS = ('train', 'held-out')
+# Fewer usable runs than this and "passed every run" says too little to call a case saturated. An inference: no
+# source publishes a threshold.
+SATURATION_RUNS = 3
 KINDS = ('intent', 'destination', 'proxy')
 SEVERITIES = {'critical', 'major', 'minor'}
 COST_FIELDS = ('tokens', 'wall_minutes', 'parent_wakeups')
@@ -212,7 +219,116 @@ def validate_suite(suite, routes=None):
         variant_ids = [v['id'] for v in variants]
         if len(set(variant_ids)) != len(variants) or any(not v['prompt'].strip() or '::' in v['id'] for v in variants):
             raise ValueError('Invalid variant')
+        lifecycle(case)
     return skills
+
+
+def lifecycle(case):
+    """Check a case's optional status, retirement reason, split and origin."""
+    status, split, origin = case.get('status'), case.get('split'), case.get('origin')
+    if status is not None and status not in STATUSES:
+        raise ValueError(f"{case['id']}: status is one of {', '.join(STATUSES)}")
+    reason = case.get('retired_reason')
+    if status == 'retired' and (not isinstance(reason, str) or not reason.strip()):
+        raise ValueError(f"{case['id']}: a retired case gives its retired_reason")
+    if reason is not None and status != 'retired':
+        raise ValueError(f"{case['id']}: retired_reason belongs to a retired case")
+    if split is not None and split not in SPLITS:
+        raise ValueError(f"{case['id']}: split is one of {', '.join(SPLITS)}")
+    if origin is not None:
+        if not isinstance(origin, dict):
+            raise ValueError(f"{case['id']}: origin is an object naming the session the case came from")
+        for key in ('host', 'format', 'session_id', 'path'):
+            if key in origin and (not isinstance(origin[key], str) or not origin[key]):
+                raise ValueError(f"{case['id']}: origin.{key} must be a non-empty string")
+        if 'sha256' in origin and (not isinstance(origin['sha256'], str) or not SHA256.fullmatch(origin['sha256'])):
+            raise ValueError(f"{case['id']}: origin.sha256 must be a SHA-256 hex digest")
+
+
+def lint_lifecycle(suite):
+    """Warnings for active cases a machine can neither start nor decide, and counts per status and split."""
+    warnings, statuses, splits = [], {}, {}
+    for case in suite['scenarios']:
+        statuses[case.get('status', 'unstated')] = statuses.get(case.get('status', 'unstated'), 0) + 1
+        splits[case.get('split', 'unassigned')] = splits.get(case.get('split', 'unassigned'), 0) + 1
+        if case.get('status') != 'active':
+            continue
+        missing = [(what, why) for what, why, absent in [
+            ('fixture', 'its runs start in an empty directory',
+             case.get('fixture') is None and 'fixture' not in (case.get('context') or {})),
+            ('check', 'a judge decides every criterion', not any(criterion(c)['check'] for c in case['outcome_criteria']))]
+            if absent]
+        if missing:
+            warnings.append(f"Warning: {case['id']} is active but declares no {' and no '.join(m[0] for m in missing)}: "
+                            + ' and '.join(m[1] for m in missing))
+    return warnings, statuses, splits
+
+
+def repository_exposure(path):
+    """Where a file inside a Git working tree with a remote could be published: (top level, remote URLs), else None.
+
+    A remote URL does not say whether the repository is public, so every remote counts as possibly public."""
+    directory = Path(path).resolve().parent
+    try:
+        top = subprocess.run(['git', '-C', str(directory), 'rev-parse', '--show-toplevel'], capture_output=True, text=True)
+        if top.returncode != 0:
+            return None
+        remotes = subprocess.run(['git', '-C', str(directory), 'remote', '-v'], capture_output=True, text=True)
+    except OSError:
+        return None
+    urls = sorted({line.split()[1] for line in remotes.stdout.splitlines() if len(line.split()) >= 2})
+    return (top.stdout.strip(), urls) if urls else None
+
+
+def held_out_exposure(suite, suite_path):
+    """Why held-out cases in this suite file are not private, or None."""
+    held = [case['id'] for case in suite['scenarios'] if case.get('split') == 'held-out']
+    exposure = repository_exposure(suite_path) if held else None
+    if exposure is None:
+        return None
+    top, urls = exposure
+    return (f"{len(held)} held-out case(s) ({', '.join(held[:5])}{', ...' if len(held) > 5 else ''}) are in {suite_path}, "
+            f"inside the Git repository {top} with remote {', '.join(urls)}. A remote URL does not say whether the "
+            'repository is public, so its visibility is unknown. Keep held-out cases in the private store, or pass '
+            '--allow-public-held-out if this repository is private')
+
+
+def saturation(suite, reports, minimum=SATURATION_RUNS):
+    """Active cases every usable recorded run passed, with at least `minimum` such runs: {id: runs}."""
+    active = {case['id'] for case in suite['scenarios'] if case.get('status') == 'active'}
+    runs = {}
+    for report in reports:
+        for row in report.get('cases', []):
+            scenario = str(row.get('id', '')).split('::')[0]
+            if scenario in active and row.get('unusable') is None and row.get('rubric_exposed') is not True:
+                runs.setdefault(scenario, []).append(row.get('outcome'))
+    return {case: len(outcomes) for case, outcomes in sorted(runs.items())
+            if len(outcomes) >= minimum and all(outcome is True for outcome in outcomes)}
+
+
+def recorded_reports(paths=(), ledger=None):
+    """Scored reports to read for saturation: those named, and those the ledger's verdicts cite, unchanged since.
+    Returns (reports, notes)."""
+    found, notes, seen = [], [], set()
+    cited = []
+    for entry in read_ledger(ledger) if ledger else []:
+        for name, report in (entry.get('reports') or {}).items() if entry['type'] == 'verdict' else ():
+            if report:
+                cited.append((Path(report['path']), report.get('sha256')))
+    for path, digest in [*((Path(p), None) for p in paths), *cited]:
+        try:
+            data = path.read_bytes()
+        except OSError as error:
+            notes.append(f'Skipped {path}: {error.strerror or error}')
+            continue
+        actual = hashlib.sha256(data).hexdigest()
+        if digest and digest != actual:
+            notes.append(f'Skipped {path}: it changed after the ledger recorded it')
+            continue
+        if actual not in seen:
+            seen.add(actual)
+            found.append(json.loads(data))
+    return found, notes
 
 
 def lint_rubric(suite):
@@ -1654,7 +1770,14 @@ def main():
     parser.add_argument('--catalogue', '--ceremony', type=Path, dest='catalogue',
                         help="Capability costs and supported parent edges for routing metrics; defaults to the profile's")
     sub = parser.add_subparsers(dest='command', required=True)
-    sub.add_parser('validate')
+    validating = sub.add_parser('validate')
+    validating.add_argument('--allow-public-held-out', action='store_true',
+                            help='Accept held-out cases in a suite file inside a Git repository with a remote')
+    validating.add_argument('--report', type=Path, action='append', default=[],
+                            help='A scored report (score --json) whose runs count towards saturation; repeatable')
+    validating.add_argument('--ledger', type=Path, help='Read for saturation the scored reports its verdicts cite')
+    validating.add_argument('--saturation-runs', type=int, default=SATURATION_RUNS,
+                            help='Usable runs an active case must have passed, every one, to be reported as saturated')
     sub.add_parser('profiles', help='List the profiles visible from the working directory')
     proposal = sub.add_parser('proposal', help='Check an improvement proposal: keep, or change with earned lessons')
     proposal.add_argument('--file', type=Path, required=True)
@@ -1773,6 +1896,9 @@ def main():
             validate_suite(suite, routes)
             if args.command == 'validate':
                 suite_files(suite, suite_path)
+                exposed = held_out_exposure(suite, suite_path)
+                if exposed and not args.allow_public_held_out:
+                    raise ValueError(f'Refusing: {exposed}')
                 warnings, without = lint_rubric(suite)
                 unstarted, fixtures, checks, criteria = lint_runnable(suite)
                 for warning in [*warnings, *unstarted]:
@@ -1783,6 +1909,26 @@ def main():
                       + (f' ({len(warnings)} classify criteria by kind, {without - len(warnings)} use unclassified names)' if without else ''))
                 print(f"Runnable: {fixtures} of {len(suite['scenarios'])} scenarios declare a fixture; "
                       f'{checks} of {criteria} outcome criteria declare a check')
+                if any(key in case for case in suite['scenarios'] for key in ('status', 'split', 'origin')):
+                    stale, statuses, splits = lint_lifecycle(suite)
+                    for warning in stale:
+                        print(warning, file=sys.stderr)
+                    print('Status: ' + ', '.join(f'{statuses.get(name, 0)} {name}' for name in (*STATUSES, 'unstated'))
+                          + '; split: ' + ', '.join(f'{splits.get(name, 0)} {name}' for name in (*SPLITS, 'unassigned'))
+                          + f"; {sum('origin' in case for case in suite['scenarios'])} with an origin")
+                if exposed:
+                    print(f'Held-out cases accepted in a repository with a remote (--allow-public-held-out): {suite_path}')
+                if args.report or args.ledger:
+                    reports, notes = recorded_reports(args.report, args.ledger)
+                    for note in notes:
+                        print(note, file=sys.stderr)
+                    saturated = saturation(suite, reports, args.saturation_runs)
+                    print(f'Saturation: read {len(reports)} scored reports; {len(saturated)} active cases passed every '
+                          f'usable recorded run (at least {args.saturation_runs})'
+                          + (': ' + ', '.join(f'{case} ({runs} runs)' for case, runs in saturated.items()) if saturated else ''))
+                    if saturated:
+                        print('A saturated case no longer tells versions apart. Recommendation only: retire it '
+                              '(status retired with a retired_reason) or make it harder; nothing was changed.')
                 return
             if args.command == 'run':
                 run_adapter(suite, args.adapter, args.output, args.label, args.timeout, args.isolation, args.attempts, suite_path)
