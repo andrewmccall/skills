@@ -114,7 +114,7 @@ and, after a review, what can go:
 
 ```sh
 python3 /installed/agent-eval/scripts/store.py [--store S] [--ledger L] usage [--json] [--warn-unevaluated N] [--warn-mb MB]
-python3 /installed/agent-eval/scripts/store.py [--store S] [--ledger L] cleanup [--project ID | --task ID/TASK] [--json] [--delete]
+python3 /installed/agent-eval/scripts/store.py [--store S] [--ledger L] cleanup [--project ID | --task ID/TASK] [--json] [--delete --expect DIGEST]
 ```
 
 `usage` reads only. Per project and task it gives the size, whether the task is
@@ -123,8 +123,10 @@ items, each marked removable or not. `proposals/`, `ablations/` and `cases/`
 are reported as groups, not tasks. When a project has piled up, suggest a review
 of its unevaluated tasks to the owner; nothing is removed for being old.
 
-`cleanup` lists what the store no longer needs and deletes only with `--delete`,
-after the owner has seen the list and agreed. An item is listed only when
+`cleanup` lists what the store no longer needs, with a digest of that exact
+list (each item's path and size). It deletes only with `--delete --expect
+DIGEST`, after the owner has seen the list and agreed, and refuses, deleting
+nothing, when the list has changed since that digest. An item is listed only when
 a score report in the store cites the run it belongs to (its observation's
 `provenance`) and no unscored review still cites it, or when the ledger holds a
 verdict for the experiment that made it:

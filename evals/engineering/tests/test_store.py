@@ -143,6 +143,9 @@ class StoreTests(unittest.TestCase):
         return subprocess.run([sys.executable, '-B', str(SCRIPTS / 'store.py'), '--store', str(self.store), *map(str, args)],
                               capture_output=True, text=True)
 
+    def digest(self, *args):
+        return json.loads(self.cli('cleanup', *args, '--json').stdout)['digest']
+
     def removable(self):
         return {Path(item['path']).relative_to(self.store).as_posix()
                 for item in store.cleanup(self.store)['items']}
@@ -177,7 +180,7 @@ class StoreTests(unittest.TestCase):
         scored, open_ = self.full_store()
         before = files(self.root)
         listed = self.removable()
-        result = self.cli('cleanup', '--delete')
+        result = self.cli('cleanup', '--delete', '--expect', self.digest())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for relative in listed:
             self.assertFalse((self.store / relative).exists(), relative)
@@ -201,6 +204,33 @@ class StoreTests(unittest.TestCase):
         self.assertTrue((self.project / 'ablations' / 'ab1' / 'rules' / 'r2' / 'without').is_dir())
         self.assertEqual(self.cli('cleanup', '--json').stdout.count('"path"'), 0)
         self.assertEqual((self.outside / 'precious.txt').read_text(), 'not the store\'s')
+
+    def test_delete_needs_the_digest_of_the_list_the_owner_saw(self):
+        scored, _ = self.full_store()
+        before = files(self.root)
+        shown = self.cli('cleanup')
+        digest = self.digest()
+        self.assertIn(f'--delete --expect {digest}', shown.stdout)
+        self.assertEqual(digest, self.digest(), 'the digest of an unchanged list is stable')
+        for args, message in ((('--delete',), 'needs --expect'), (('--expect', digest), 'goes with --delete'),
+                              (('--delete', '--expect', '0' * 64), 'has changed')):
+            result = self.cli('cleanup', *args)
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn(message, result.stderr)
+            self.assertEqual(files(self.root), before)
+        # A new scored capture after the owner saw the list changes the digest: the old one deletes nothing.
+        run = self.adapter_run(scored / 'runs' / 'later')
+        write(scored / 'later-score.json', {'cases': [{'id': 'c1', 'provenance': f'adapter:codex:{run}'}]})
+        grown = files(self.root)
+        result = self.cli('cleanup', '--delete', '--expect', digest)
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn('has changed', result.stderr)
+        self.assertEqual(files(self.root), grown)
+        # A different scope is a different list.
+        self.assertNotEqual(self.digest('--task', 'project-1234/scored-task'), self.digest())
+        result = self.cli('cleanup', '--delete', '--expect', self.digest())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse((run / 'workspace').exists())
 
     def test_an_undecided_arm_holds_the_shared_copy_until_every_arm_is_decided(self):
         self.full_store()
@@ -231,7 +261,7 @@ class StoreTests(unittest.TestCase):
         self.assertEqual((listed[run / 'workspace']['removable'], listed[run / 'workspace']['why']),
                          (False, 'a symlink that leaves the store'))
         self.assertNotIn(str(run / 'workspace'), [item['path'] for item in store.cleanup(self.store)['items']])
-        result = self.cli('cleanup', '--delete')
+        result = self.cli('cleanup', '--delete', '--expect', self.digest())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue((run / 'workspace').is_symlink())
         self.assertFalse(os_lexists(run / 'home'))
@@ -248,7 +278,7 @@ class StoreTests(unittest.TestCase):
     def test_paths_outside_the_store_and_kept_records_are_refused(self):
         scored, _ = self.full_store()
         for bad in (self.outside, '../outside', 'project-1234/../../outside'):
-            result = self.cli('cleanup', '--task', bad, '--delete')
+            result = self.cli('cleanup', '--task', bad, '--delete', '--expect', '0' * 64)
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn('inside the store', result.stderr)
         with self.assertRaisesRegex(ValueError, 'outside the store'):

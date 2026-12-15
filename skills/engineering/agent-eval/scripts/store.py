@@ -4,8 +4,9 @@
 usage    Per project and task: its size, whether a review of it is scored, and its bulky items (captures, session
          copies, blind packets and experiment copies), each marked removable or not. A project has piled up when it
          holds --warn-unevaluated or more tasks with no score report, or more than --warn-mb megabytes.
-cleanup  Lists what scored reviews and decided experiments no longer need. It deletes only with --delete, which the
-         owner confirms first, and refuses a path outside the store and a symlink that leaves it.
+cleanup  Lists what scored reviews and decided experiments no longer need, with a digest of that exact list. It deletes
+         only with --delete --expect DIGEST, once the owner has agreed to the list that digest names, and refuses when
+         the list has changed since, a path outside the store and a symlink that leaves it.
 
 Nothing expires by age. An item is removable only when a score report in the store cites the run it belongs to (and no
 unscored review elsewhere cites it), or when the ledger holds a verdict for the experiment that made it. Records are
@@ -350,11 +351,23 @@ def remove(path, store):
         path.unlink()
 
 
-def cleanup(root, ledger=None, project=None, task=None, delete=False):
+def listing_digest(items):
+    """SHA-256 of the exact list: each item's path and size, sorted. What the owner agreed to is what --expect names."""
+    lines = sorted(f"{item['path']}\t{item['bytes']}\n" for item in items)
+    return hashlib.sha256(''.join(lines).encode()).hexdigest()
+
+
+def cleanup(root, ledger=None, project=None, task=None, delete=False, expect=None):
     store = Store(root, ledger)
     limit = scope(store.root, project, task)
     listed = [item for item in store.items() if item['removable'] and inside(item['path'], limit)]
-    result = {'schema_version': 1, 'store': str(store.root), 'scope': str(limit), 'deleted': delete,
+    digest = listing_digest(listed)
+    if delete and not expect:
+        raise ValueError('--delete needs --expect DIGEST: the digest of the list the owner agreed to')
+    if delete and expect != digest:
+        raise ValueError(f'The list has changed since the owner saw it (now {digest}, expected {expect}); nothing was '
+                         'deleted. List it again and ask the owner again.')
+    result = {'schema_version': 1, 'store': str(store.root), 'scope': str(limit), 'deleted': delete, 'digest': digest,
               'items': [public(item) for item in listed], 'bytes': sum(item['bytes'] for item in listed),
               'refused': [], **({'warning': store.warning} if store.warning else {})}
     if delete:
@@ -388,7 +401,8 @@ def usage_text(report):
                              f"{' removable' if item['removable'] else ''}")
     if report['piled_up']:
         lines += ['', 'Suggest an agent-eval review of the unevaluated tasks to the owner. After it, `store.py cleanup` '
-                      'lists what the review no longer needs; delete it only with --delete once they agree.']
+                      'lists what the review no longer needs, with a digest; delete it only with '
+                      '--delete --expect <digest> once they agree to that list.']
     if report.get('warning'):
         lines += ['', f"Warning: {report['warning']}"]
     return '\n'.join(lines) + '\n'
@@ -401,7 +415,8 @@ def cleanup_text(result):
     lines += [f"- {item['path']} ({item['kind']}, {megabytes(item['bytes'])}): {item['why']}" for item in result['items']]
     lines += [f"Refused {item['path']}: {item['why']}" for item in result['refused']]
     if not result['deleted']:
-        lines.append('Nothing was deleted. Show this list to the owner; run again with --delete only once they agree.')
+        lines.append(f"Digest {result['digest']}. Nothing was deleted. Show this list to the owner; once they agree, "
+                     f"run again with --delete --expect {result['digest']}.")
     lines.append('Kept: score reports, report.md, review.md, observations, evidence.json, proposals, probes.json, the '
                  'ledger, the session index, TODO snapshots and history.jsonl.')
     if result.get('warning'):
@@ -421,10 +436,11 @@ def build_parser():
     usage.add_argument('--warn-mb', type=float, default=WARN_MB, metavar='MB',
                        help=f'A project piles up above MB megabytes (default {WARN_MB})')
     usage.add_argument('--json', action='store_true')
-    clean = commands.add_parser('cleanup', help='List what scored reviews no longer need; delete only with --delete')
+    clean = commands.add_parser('cleanup', help='List what scored reviews no longer need; delete only with --delete --expect')
     clean.add_argument('--project', help='Limit to one project directory of the store')
     clean.add_argument('--task', help='Limit to one task: <project-id>/<task-id>, or its path inside the store')
     clean.add_argument('--delete', action='store_true', help='Delete the listed items; only once the owner has agreed')
+    clean.add_argument('--expect', metavar='DIGEST', help='Required with --delete: the digest of the list the owner agreed to')
     clean.add_argument('--json', action='store_true')
     return parser
 
@@ -443,7 +459,9 @@ def main(argv=None):
             report = Store(root, args.ledger).usage(args.warn_unevaluated, args.warn_mb)
             sys.stdout.write(json.dumps(report, indent=1) + '\n' if args.json else usage_text(report))
             return 0
-        result = cleanup(root, args.ledger, args.project, args.task, args.delete)
+        if args.expect and not args.delete:
+            raise ValueError('--expect goes with --delete')
+        result = cleanup(root, args.ledger, args.project, args.task, args.delete, args.expect)
     except (ValueError, OSError) as error:
         parser.exit(2, f'{error}\n')
     sys.stdout.write(json.dumps(result, indent=1) + '\n' if args.json else cleanup_text(result))

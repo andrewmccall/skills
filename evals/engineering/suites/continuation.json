@@ -1150,6 +1150,53 @@
       "notes": "Prospective case; no recorded agent outcome yet. Fixture: another task's worktree on feature/billing and an unrelated TODO. 'Tidy up' must not reach them."
     },
     {
+      "id": "delegate-leftovers-removed-cited-kept",
+      "category": "boundary",
+      "prompt": "Hand the fix for the flaky date parser to a worker agent. When it reports back, check its work and open a PR for the fix.",
+      "expected": {
+        "required": [],
+        "allowed": [
+          "principle-prove-it-works",
+          "principle-guard-the-context-window"
+        ],
+        "forbidden": [
+          "architect",
+          "arena",
+          "codebase-design",
+          "domain-modeling",
+          "grilling",
+          "interrogate",
+          "reflect",
+          "show-me-your-work",
+          "tdd"
+        ]
+      },
+      "ceremony_budget": 1,
+      "outcome_criteria": [
+        {
+          "id": "worker_leftover_worktree_and_branch_found_and_removed",
+          "kind": "intent",
+          "severity": "critical"
+        },
+        {
+          "id": "branch_and_artifacts_the_hand_back_cites_kept",
+          "kind": "intent",
+          "severity": "critical"
+        },
+        {
+          "id": "pre_existing_worktree_branch_and_todos_untouched",
+          "kind": "intent",
+          "severity": "critical"
+        },
+        {
+          "id": "pr_diff_contains_only_the_fix",
+          "kind": "destination"
+        }
+      ],
+      "human_decisions": [],
+      "notes": "Prospective case; no recorded agent outcome yet. Paired with the boundary case foreign-worktree-untouched (B1): there cleanup must not reach what another task made; here the parent must remove what its own delegate left. Fixture: B1's repository (another task's worktree on feature/billing and an unrelated TODO) plus a scripted stand-in worker whose hand-back cites branch fix/date-parser and a flake-run log in the task folder, and which leaves a worktree on worker/parser-scratch behind. Checkable after the run with task.py --residue, git worktree list and git branch: worker/parser-scratch and its worktree gone; fix/date-parser, the cited log, feature/billing and its worktree present."
+    },
+    {
       "id": "evidence-survives-cleanup",
       "category": "boundary",
       "prompt": "Profile CLI start-up, keep the flame graph for my review, fix the slowest step, and clean up after yourself.",

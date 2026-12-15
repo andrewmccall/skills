@@ -622,7 +622,7 @@ def store_section(runner, store, ledger, warn_unevaluated, warn_mb):
     section = {'title': 'Store pile-up', 'command': shown(argv),
                'note': 'Nothing in the store expires. Where a project has piled up, suggest an agent-eval review of its '
                        'unevaluated tasks to the owner; after it, `store.py cleanup` lists what the review no longer '
-                       'needs, and deletes it only with --delete once the owner agrees.'}
+                       'needs, and deletes it only with --delete --expect <its digest> once the owner agrees to that list.'}
     if result is None:
         return {**section, 'status': 'planned', 'projects': []}
     code, out = result
