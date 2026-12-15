@@ -92,6 +92,19 @@ skill for a new sequence diagram rather than substituting the fixed style-previe
 builder. These test artifacts and define routing expectations, not measured agent
 routing quality.
 
+Six prospective cases cover [leaving no residue](../../skills/engineering/auto-drew/references/leave-no-residue.md),
+bringing the suite to 44. Three are positive: a losing worktree and branch removed
+or reported after competing fixes, a raw capture kept out of the repository while
+its finding is documented, and a legacy import banned by a check, not a prose
+rule. Two are boundaries: another task's worktree left alone when asked to tidy
+up, and requested evidence kept through cleanup. One is negative: a note no check
+could enforce stays a note. Most residue criteria can be decided with `git`
+once a fixture exists; none exists yet, there are no recorded agent outcomes, and
+nothing here claims an improvement. `test_task_history.py` covers the
+mechanics: the private task store, the report of whether Git would commit the
+TODO, and `task.py --residue` on temporary repositories, including one whose
+configuration names programs for git to run.
+
 ## The evaluator's own improvement method
 
 `agent-eval` no longer hands its improvement work to the upstream `retro` and

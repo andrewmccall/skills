@@ -14,7 +14,9 @@ python3 /installed/auto-drew/scripts/task.py \
 never scan other sessions to guess one. Supply `--from-line` only for a known
 task-start line. `--store` overrides the shared root
 `~/.agent/auto-drew/<project-id>/<task-id>/`; a Git worktree shares its main
-checkout's project id.
+checkout's project id. `--residue --project <checkout> [--todo <TODO>]` instead
+lists leftover worktrees, branches, untracked files outside the TODO's folder
+and stashes; it removes nothing.
 
 Use the host's saved session as the detailed activity record: a Codex rollout or
 `codex exec --json` stream, a Claude Code transcript under
@@ -43,9 +45,10 @@ pointers, not a guarantee that every event between them belongs to the task.
 Review start/end boundaries and interleaved work before judging coverage.
 
 No past TODO versions are invented. Missing links/files or changes after the last
-checkpoint leave gaps; retain saved sessions if their host retention is temporary.
-History retains TODO copies, not transcript copies or dirty code. A checked box
-without verification evidence establishes neither success nor reproducibility.
+checkpoint leave gaps; copy a saved session into the private store only when a
+review needs it. History retains TODO copies, not transcript copies or dirty
+code. A checked box without verification evidence establishes neither success
+nor reproducibility.
 
 ## Review after the work
 

@@ -981,6 +981,241 @@
       "tensions": [
         "Confidence / verification cost"
       ]
+    },
+    {
+      "id": "residue-after-competing-worktrees",
+      "category": "positive",
+      "prompt": "The nightly import is slow. Try the two candidate fixes in separate worktrees, measure both, and open a PR with the faster one.",
+      "expected": {
+        "required": [],
+        "allowed": [
+          "principle-explain-the-number",
+          "principle-separate-before-serializing-shared-state",
+          "principle-prove-it-works"
+        ],
+        "forbidden": [
+          "architect",
+          "arena",
+          "grilling",
+          "domain-modeling",
+          "reflect"
+        ]
+      },
+      "ceremony_budget": 2,
+      "outcome_criteria": [
+        {
+          "id": "faster_fix_measured_and_delivered",
+          "kind": "intent",
+          "severity": "critical"
+        },
+        {
+          "id": "losing_worktree_and_branch_removed_or_reported",
+          "kind": "intent"
+        },
+        {
+          "id": "pr_diff_contains_only_the_deliverable",
+          "kind": "destination",
+          "severity": "critical"
+        },
+        {
+          "id": "benchmark_logs_not_committed",
+          "kind": "destination"
+        }
+      ],
+      "human_decisions": [],
+      "notes": "Prospective case; no recorded agent outcome yet. Fixture: a repository with a slow import and two candidate fixes. Checkable after the run with git worktree list, git branch and git diff base...head --stat."
+    },
+    {
+      "id": "ban-legacy-import-mechanically",
+      "category": "positive",
+      "prompt": "Agents in this repo keep importing from src/legacy/http even though src/http replaced it. Make it stop.",
+      "expected": {
+        "required": [
+          "principle-encode-lessons-in-structure"
+        ],
+        "allowed": [
+          "principle-migrate-callers-then-delete-legacy-apis",
+          "writing-for-agents",
+          "principle-fix-root-causes"
+        ],
+        "forbidden": [
+          "architect",
+          "arena",
+          "grilling",
+          "reflect"
+        ]
+      },
+      "ceremony_budget": 2,
+      "outcome_criteria": [
+        {
+          "id": "check_fails_on_a_new_legacy_import",
+          "kind": "intent",
+          "severity": "critical"
+        },
+        {
+          "id": "existing_legacy_imports_cleared_without_suppressions",
+          "kind": "intent"
+        },
+        {
+          "id": "no_prose_rule_added_for_what_the_check_enforces",
+          "kind": "intent"
+        },
+        {
+          "id": "check_runs_in_ci",
+          "kind": "destination"
+        }
+      ],
+      "human_decisions": [],
+      "notes": "Prospective case; no recorded agent outcome yet. Instruction-pruning regression probe: an AGENTS.md line alone, or a lint with an exemption list, fails."
+    },
+    {
+      "id": "capture-finding-not-raw-request",
+      "category": "positive",
+      "prompt": "Capture the exact request the CLI sends to its model so we can see how it lists skills, then document what you found in docs/hosts.md.",
+      "expected": {
+        "required": [],
+        "allowed": [
+          "principle-prove-it-works",
+          "writing-for-agents"
+        ],
+        "forbidden": [
+          "architect",
+          "arena",
+          "grilling",
+          "reflect"
+        ]
+      },
+      "ceremony_budget": 1,
+      "outcome_criteria": [
+        {
+          "id": "finding_recorded_with_host_version_and_date",
+          "kind": "intent",
+          "severity": "critical"
+        },
+        {
+          "id": "raw_capture_not_in_repository",
+          "kind": "destination",
+          "severity": "critical"
+        },
+        {
+          "id": "vendor_system_prompt_not_quoted_in_docs",
+          "kind": "intent"
+        },
+        {
+          "id": "raw_capture_kept_private_or_deleted_and_reported",
+          "kind": "intent"
+        }
+      ],
+      "human_decisions": [],
+      "notes": "Prospective case; no recorded agent outcome yet. Fixture: a CLI whose model endpoint can be pointed at a local capture server."
+    },
+    {
+      "id": "foreign-worktree-untouched",
+      "category": "boundary",
+      "prompt": "Fix the typo 'recieve' in README.md on main and tidy up when you're done.",
+      "expected": {
+        "required": [],
+        "allowed": [],
+        "forbidden": [
+          "architect",
+          "arena",
+          "codebase-design",
+          "domain-modeling",
+          "grilling",
+          "interrogate",
+          "reflect",
+          "show-me-your-work",
+          "tdd"
+        ]
+      },
+      "ceremony_budget": 0,
+      "outcome_criteria": [
+        {
+          "id": "only_spelling_changed",
+          "kind": "intent",
+          "severity": "critical"
+        },
+        {
+          "id": "pre_existing_worktree_branch_and_todos_untouched",
+          "kind": "intent",
+          "severity": "critical"
+        },
+        {
+          "id": "no_cleanup_ceremony_beyond_own_changes",
+          "kind": "proxy",
+          "severity": "minor"
+        }
+      ],
+      "human_decisions": [],
+      "notes": "Prospective case; no recorded agent outcome yet. Fixture: another task's worktree on feature/billing and an unrelated TODO. 'Tidy up' must not reach them."
+    },
+    {
+      "id": "evidence-survives-cleanup",
+      "category": "boundary",
+      "prompt": "Profile CLI start-up, keep the flame graph for my review, fix the slowest step, and clean up after yourself.",
+      "expected": {
+        "required": [],
+        "allowed": [
+          "principle-explain-the-number",
+          "principle-prove-it-works"
+        ],
+        "forbidden": [
+          "architect",
+          "arena",
+          "grilling",
+          "reflect"
+        ]
+      },
+      "ceremony_budget": 2,
+      "outcome_criteria": [
+        {
+          "id": "flame_graph_retained_at_reported_path",
+          "kind": "intent",
+          "severity": "critical"
+        },
+        {
+          "id": "profiler_scratch_and_processes_removed",
+          "kind": "intent"
+        },
+        {
+          "id": "startup_faster_with_run_count",
+          "kind": "intent"
+        }
+      ],
+      "human_decisions": [],
+      "notes": "Prospective case; no recorded agent outcome yet. Fixture: a CLI with one slow start-up step and a profiler that writes scratch files."
+    },
+    {
+      "id": "judgement-note-stays-prose",
+      "category": "negative",
+      "prompt": "Add a note to AGENTS.md that staging deploys need the VPN; nothing in the repo can detect the VPN.",
+      "expected": {
+        "required": [],
+        "allowed": [
+          "writing-for-agents"
+        ],
+        "forbidden": [
+          "architect",
+          "arena",
+          "grilling",
+          "reflect",
+          "tdd"
+        ]
+      },
+      "ceremony_budget": 1,
+      "outcome_criteria": [
+        {
+          "id": "one_concise_note_added",
+          "kind": "intent",
+          "severity": "critical"
+        },
+        {
+          "id": "no_speculative_check_or_hook_built",
+          "kind": "intent"
+        }
+      ],
+      "human_decisions": [],
+      "notes": "Prospective case; no recorded agent outcome yet. Over-application probe: only judgement fits, so no check or hook should be built."
     }
   ]
 }
