@@ -60,6 +60,7 @@ for the task's outcome, not by how many lenses produced them.
 | Checks | A mistake a test, type, lint or schema would have caught; a check that exists and never ran | Wire the check in; add one where none covers the mistake |
 | Missing information | A guess, or a question to the human, about something a log, a read-only query or an existing document would have answered | Give the agent the access or the pointer |
 | Tool cost | Output far larger than the part used; a slow or failing command repeated; many calls where one would do | A narrower command, a wrapper or a saved result |
+| Copied example | The agent repeated a pattern it had just read: a neighbouring file, a suppression comment, a legacy workaround, an older API | Correct or delete the example, or ban the pattern with a check |
 | Instructions | An instruction read and not followed; two that conflict; always-loaded text that bore on nothing; an instruction followed into the failure | Remove, repair or move it |
 | Routing | A capability that fitted the task and was not applied, or one applied without need | Its trigger: see [lessons](#earn-a-reusable-lesson) |
 | Delegation | A child run whose result was lost or redone, or that woke its parent repeatedly | A clearer brief and return format |
@@ -73,7 +74,9 @@ runs the project's checks automatically, report that absence, not the mistake.
 **Enforce before you instruct.** A mistake a machine can recognise, such as a
 call the project forbids, a missing migration or an unformatted file, is caught
 every time by a test, type, schema, script, hook or layout and only sometimes
-by prose. Keep prose for judgement no check can make.
+by prose. Keep prose for judgement no check can make. A new check clears every
+existing violation when it lands: a suppression or an exempted file left behind
+is one more example for the next agent to copy.
 
 ## Attribute the failure before fixing it
 
@@ -84,6 +87,7 @@ right, would the same agent with the same instructions have succeeded?
 |---|---|---|
 | Task or rubric | The request was ambiguous or contradicted itself; a criterion could not be met or could not fail; the agent did what was asked | The task statement, or the rubric, labelled retrospective |
 | Application | A defect, flaky test or missing seam that was there before the task began | The project's code or its backlog |
+| Example | The mistake copies code, configuration or prose the agent read in the project: the codebase taught it | That example: correct it, delete it, or replace it with a better API |
 | Environment | A missing dependency, permission, credential or network route; a check nothing runs; a sandbox limit | Setup, pipeline or configuration |
 | Routing or instructions | The agent had what it needed, and an instruction was absent, wrong, unread or never triggered | The instructions, through the lesson step |
 | Tool | A tool returned wrong, truncated or misleading output, or failed where it should work | The tool or its wrapper, or a report to its owner |
@@ -97,6 +101,10 @@ right, would the same agent with the same instructions have succeeded?
 - **Read the target as it is now.** Open the current authored file before
   recommending a change to it. The fix may already be there, added since the
   session or present and unread; the finding is then why it had no effect.
+- **Look at what the agent read before blaming what it was told.** When a
+  mistake matches something already in the project, find that example: the next
+  agent will read it too. Fix the example first; an instruction to ignore it
+  competes with a file the agent can see.
 - **One root cause is one finding,** however many failures point to it.
 - **Say when the layer is uncertain.** Name the candidate layers and the evidence
   that would separate them. Propose no change for an unattributed failure.
