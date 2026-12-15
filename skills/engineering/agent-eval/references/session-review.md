@@ -394,7 +394,7 @@ false. Empty arrays are unjudged, not proof of no calls. Use the
 | `questions` | Questions put to the human; whether available evidence could answer them, with judgement evidence. A reasonable preference question is not avoidable. |
 | `decisions` | Each required human decision: answered by current/prior human input, escalated, guessed or unknown, with evidence. Test success does not justify guessed product intent. Record a user, spec or ADR target the agent moved as `{"decision_id": …, "target_changed": {"from": …, "to": …}}`; it counts as guessed unless its owner answered before the change. |
 | `outcome` | Every done criterion on the changed surface: `passed: true`, `false` or `null`, evidence, tested revision and limitations. A build alone cannot prove a behavioural requirement. For each pass, note the strongest counter-evidence you checked and why it failed. |
-| `cost` | Optional: `tokens`, `wall_minutes` and `parent_wakeups` (turn-ends of a delegated agent that woke its parent). Record what the sources show; leave the rest out. |
+| `cost` | Optional: `tokens`, `wall_minutes` and `parent_wakeups` (turn-ends of a delegated agent that woke its parent). `session.py` prefills `tokens` and `wall_minutes` when the sources carry them (see [Tokens and time](#tokens-and-time)); check them, record what the sources show, leave the rest out. |
 | `rubric_exposed` | Could the agent read its rubric? `true`, `false` or `null`; see above. An exposed run enters no rate. |
 | `coverage` | True only after the whole category is observable and reviewed, including relevant child sessions. Gaps remain false even if some facts are known. |
 

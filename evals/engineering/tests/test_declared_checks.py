@@ -556,9 +556,21 @@ class MarkCompleteTests(Layout):
         self.assertEqual((report['summary']['outcome_observed'], report['summary']['outcome_complete_set_by_check']), (0, 0))
         self.assertIsNone(report['cases'][0]['complete_set_by'])
 
+    def test_a_structured_clean_exit_is_read_over_the_gap_texts(self):
+        source = self.ran()
+        source['capture']['host_exit'] = {'status': 1, 'timed_out': False, 'launched': True}
+        source['capture']['gaps'] = ['codex exited with status 1']
+        obs, _ = self.marked(source)
+        self.assertIs(obs['complete'], True, 'a non-zero exit that ended by itself is still an ending')
+
     def test_each_condition_that_fails_leaves_the_run_incomplete_and_says_why(self):
         timed_out = self.ran()
         timed_out['capture']['gaps'] = ['codex timed out after 1700 s']
+        structured = copy.deepcopy(timed_out)
+        structured['capture']['gaps'] = []
+        structured['capture']['host_exit'] = {'status': None, 'timed_out': True, 'launched': True}
+        never = copy.deepcopy(structured)
+        never['capture']['host_exit'] = {'status': None, 'timed_out': False, 'launched': False}
         unlaunched = self.ran()
         unlaunched['capture']['gaps'] = ['codex could not be launched: [Errno 2] No such file or directory']
         for name, source, reason in [
@@ -566,6 +578,8 @@ class MarkCompleteTests(Layout):
                 ('exposed', self.ran(rubric_exposed=True), 'its rubric was exposed'),
                 ('timeout gap', timed_out, 'its capture says the host timed out or could not be launched'),
                 ('launch gap', unlaunched, 'its capture says the host timed out or could not be launched'),
+                ('structured timeout', structured, 'its capture says the host timed out or could not be launched'),
+                ('structured launch failure', never, 'its capture says the host timed out or could not be launched'),
                 ('judged criterion', self.ran(outcome={'interface_kept': {'passed': True, 'evidence': ['judge']}}), 'no check decided interface_kept'),
                 ('no capture', self.captured(coverage=dict(self.COVERAGE)), 'no capture shows how the host ended')]:
             obs, tally = self.marked(source)

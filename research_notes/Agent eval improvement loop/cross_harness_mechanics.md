@@ -1,5 +1,11 @@
 # Cross-harness mechanics for one evaluation-and-improvement loop: Claude Code, OpenAI Codex CLI, GitHub Copilot CLI (state at 12 December 2026)
 
+> **Corrections from later runs (2026-12-15).** Two items below were settled by running the real CLIs
+> against a stand-in model. Codex 0.177.1 does show installed skills to the model by name and file path
+> only, without descriptions, by default (`omit_skill_descriptions`); `--disable omit_skill_descriptions`
+> adds them. Copilot CLI 1.0.125 does write usage records to the saved `events.jsonl`. The notes are
+> otherwise as written.
+
 Evidence labels used on every finding:
 
 - **[DOC]** official documentation read directly (code.claude.com pages; `github/docs` source of docs.github.com; vendor READMEs in vendor repositories).

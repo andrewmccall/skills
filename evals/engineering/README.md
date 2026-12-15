@@ -137,8 +137,8 @@ Execution evidence, all from December 2026:
 
 | Host | Run | Not run |
 |---|---|---|
-| Claude Code | One live run through the adapter; `session.py` read its transcript without gaps. It predates the neutral workspace | The neutral workspace, attempts and probes with a live agent |
-| Codex | None: flags from `codex exec --help` | Any run |
-| Copilot CLI | The real CLI (1.0.125) through the adapter in its documented offline mode, with a stand-in endpoint answering in place of a model; `session.py` read the saved event log without gaps | Any run with a hosted model; skill, subagent and error events, which follow the schema the CLI ships and were not seen in a file |
+| Claude Code | Hosted model, 2.1.347, through the adapter with the neutral workspace and a clean home: three short runs. Without `--skill` only the host's built-in skills were listed; with it the skill was listed with its description, and one run applied it through the `Skill` tool. Tokens read from the transcript equalled the host's own total | Attempts, probes and checks with a live agent; sub-agent usage |
+| Codex | Stand-in model, codex-cli 0.177.1, through the adapter with a clean home: the request the CLI sent showed installed skills by name and file path only, no description (`--disable omit_skill_descriptions` adds them), and four bundled skills in every clean home. `session.py` read the stream and the saved rollout, with usage | Any run with a hosted model; child rollouts |
+| Copilot CLI | Stand-in model, 1.0.125, in its documented offline mode through the adapter, with and without `--skill`: skills were listed with descriptions, and usage records were in the saved event log | Any run with a hosted model; skill, subagent and error events, which follow the schema the CLI ships and were not seen in a file |
 
 None of this is a measurement of Auto Drew or of any agent's behaviour.

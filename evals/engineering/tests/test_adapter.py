@@ -237,8 +237,13 @@ class AdapterTests(unittest.TestCase):
         with patch.object(adapter.tempfile, 'gettempdir', return_value=str(self.root / 'system-temporary')):
             observation = adapter.run(REQUEST, 'codex', self.root / 'default', None, binary, ambient=self.ambient)
         self.assertEqual(Path(observation['capture']['ran_in']).parent, (self.root / 'system-temporary').resolve())
-        self.assertEqual(Path(observation['capture']['home']['ran_as']).parent, (self.root / 'system-temporary').resolve(),
-                         'the clean home defaults to the workspace root')
+        self.assertEqual(Path(observation['capture']['home']['ran_as']).parent, (self.root / 'own-home/.cache/agent-homes').resolve(),
+                         'the clean home defaults to the cache directory, outside the system temporary directory')
+        self.assertFalse(any('temporary directory' in gap for gap in observation['capture']['gaps']),
+                         'a Codex run with default roots has its helper commands')
+        cached = adapter.run(REQUEST, 'codex', self.root / 'cached', None, binary,
+                             ambient={**self.ambient, 'XDG_CACHE_HOME': str(self.root / 'xdg')})
+        self.assertEqual(Path(cached['capture']['home']['ran_as']).parent, (self.root / 'xdg/agent-homes').resolve())
 
     def test_revealing_working_path_is_refused_before_anything_is_created(self):
         binary = self.stub('print()\n')
@@ -366,12 +371,15 @@ class AdapterTests(unittest.TestCase):
 
     def test_codex_home_under_the_system_temporary_directory_is_a_gap(self):
         binary = self.stub('print()\n')
-        under = self.run_case('codex', 'a', None, binary, workspace_root=self.root / 'system-temporary/w')
+        temporary = self.root / 'system-temporary/h'
+        under = self.run_case('codex', 'a', None, binary, workspace_root=self.root / 'system-temporary/w', home_root=temporary)
         self.assertEqual(len(under['capture']['gaps']), 1)
         self.assertIn('--home-root', under['capture']['gaps'][0])
         moved = self.run_case('codex', 'b', None, binary, workspace_root=self.root / 'system-temporary/w', home_root=self.root / 'h')
         self.assertEqual(moved['capture']['gaps'], [])
-        other = self.run_case('github-copilot', 'c', None, binary, workspace_root=self.root / 'system-temporary/w')
+        default = self.run_case('codex', 'd', None, binary, workspace_root=self.root / 'system-temporary/w')
+        self.assertEqual(default['capture']['gaps'], [], 'the default home root is outside the system temporary directory')
+        other = self.run_case('github-copilot', 'c', None, binary, workspace_root=self.root / 'system-temporary/w', home_root=temporary)
         self.assertFalse([gap for gap in other['capture']['gaps'] if '--home-root' in gap], 'only Codex is known to mind')
 
     def test_host_environment_is_a_named_list_and_no_ambient_token_reaches_it(self):

@@ -155,9 +155,10 @@ echo '{"case_id": "pilot", "prompt": "What skills do you have? List each by name
 ```
 
 Read `stdout.txt` and the captured session in the artifacts directory. If the
-agent names the eval skill, isolation failed: find where it is installed (often
-the user-level skill directory, which the workspace check cannot see) and fix
-that before anything else. Naming the variant's own skills is expected and shows
+agent names the eval skill, isolation failed: find where it is installed and
+fix that before anything else. With the adapter's clean home, a skill installed
+for your own user is out of reach; with `--keep-home` it is not, and the
+workspace check cannot see it. Naming the variant's own skills is expected and shows
 the variant is installed. A capture with gaps is also a reason to stop. The
 pilot's answer is the agent's own account, so it can show a leak but cannot prove
 there is none.
@@ -188,8 +189,9 @@ python3 scripts/evaluate.py --suite /path/to/suite.json run --label candidate \
   `<home-root>/home-<random hex>`. `HOME` points at it and the host's
   configuration variable points inside it (see the host table), so your own
   instructions, memory, settings, installed skills and earlier sessions are out of
-  the agent's reach. `--home-root` chooses the parent; the default is the workspace
-  root. The home is never inside the workspace, and its path obeys the same
+  the agent's reach. `--home-root` chooses the parent; the default is
+  `$XDG_CACHE_HOME/agent-homes`, else `~/.cache/agent-homes`, so that it is not
+  under the system temporary directory (see Codex below). The home is never inside the workspace, and its path obeys the same
   revealing-word rule. `HOME` moves, not only the configuration variable, because
   Codex reads `$HOME/.agents/skills` whatever `CODEX_HOME` says, and Copilot CLI
   reads it while `COPILOT_HOME` is `$HOME/.copilot`.
@@ -252,8 +254,8 @@ python3 scripts/evaluate.py --suite /path/to/suite.json run --label candidate \
   neutral.
 - **Codex needs a home outside the system temporary directory.** With its home
   under that directory, Codex warns and does not put its helper commands
-  (`apply_patch`) on the agent's `PATH`. The adapter records this as a capture gap.
-  Give `--workspace-root` or `--home-root` a directory elsewhere for Codex runs.
+  (`apply_patch`) on the agent's `PATH`. The default home root avoids it; a
+  `--home-root` under that directory is recorded as a capture gap.
 - **Kept for the judge.** When the run ends, however it ends, the workspace moves
   to `<artifacts>/<hash>/workspace` and the clean home to `<artifacts>/<hash>/home`.
   `capture.workspace` is where the files now are; `capture.ran_in` is the path the
@@ -480,8 +482,10 @@ A run enters task success only when it is `complete`, which is a judge's call.
 outcome. It sets `complete: true` only when all of these hold:
 
 - the run has a `capture`, its own or the matching `--captured` record's, that
-  shows the host ended by itself: neither is marked `unusable`, and the capture
-  lists no gap saying the host timed out or could not be launched. A non-zero
+  shows the host ended by itself: neither is marked `unusable`, and
+  `capture.host_exit` says the host was launched and did not time out (a capture
+  without `host_exit`, from an older adapter, must list no gap saying the host
+  timed out or could not be launched). A non-zero
   host exit does not refuse: that may be the agent's own failure;
 - a check decided every outcome criterion of the case, in this pass or an
   earlier one whose verdict still stands. One criterion without a check, left

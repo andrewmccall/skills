@@ -122,6 +122,13 @@ def revealing(path):
     return [word for word in REVEALING if word in str(path).lower()]
 
 
+def home_root_default(ambient):
+    """Where clean homes are made unless --home-root says otherwise: the user's cache directory, not the system
+    temporary directory, because Codex will not set up its helper commands in a home under the latter."""
+    cache = ambient.get('XDG_CACHE_HOME') or str(Path(ambient.get('HOME') or Path.home()) / '.cache')
+    return Path(cache).expanduser() / 'agent-homes'
+
+
 def neutral_workspace(root=None, allow_revealing=False, kind='work'):
     """A new path for the agent's workspace or home, outside the artifacts. Returns it uncreated, with the words it gives away."""
     root = Path(root or tempfile.gettempdir()).expanduser().resolve()
@@ -264,7 +271,7 @@ def run(request, host, artifacts, fixture=None, binary=None, extra=(), timeout=N
                              f'{file}. Pass a login variable instead: {", ".join(spec["credentials"])}')
     host_environment(host, ambient, pass_env)
     running, words = neutral_workspace(workspace_root, allow_revealing)
-    home, home_words = (None, []) if keep_home else neutral_workspace(home_root or workspace_root, allow_revealing, 'home')
+    home, home_words = (None, []) if keep_home else neutral_workspace(home_root or home_root_default(ambient), allow_revealing, 'home')
     # A case id can name the expected answer: keep the artifact path opaque too. Each attempt gets its own.
     target = artifacts / (case_directory(case_id) + (f'-{attempt}' if attempt else ''))
     target.mkdir(parents=True, exist_ok=False)
@@ -394,7 +401,7 @@ def main():
     parser.add_argument('--bin', help='Host CLI executable, when not on PATH under its usual name')
     parser.add_argument('--timeout', type=float, help='Seconds; keep it under the runner timeout so the capture is still written')
     parser.add_argument('--workspace-root', type=Path, help='Where the agent works, in a fresh directory; default: the system temporary directory')
-    parser.add_argument('--home-root', type=Path, help='Where the clean home is made; default: the workspace root')
+    parser.add_argument('--home-root', type=Path, help='Where the clean home is made; default: $XDG_CACHE_HOME/agent-homes, else ~/.cache/agent-homes')
     parser.add_argument('--keep-home', action='store_true',
                         help='Run with your own HOME and host configuration instead of a clean home; recorded as a capture gap')
     parser.add_argument('--skill', type=Path, action='append', default=[],

@@ -1117,9 +1117,15 @@ def run_checks(suite, suite_path, observations, logs, timeout=300, replace_judge
             return 'its rubric was exposed'
         if not isinstance(capture, dict):
             return 'no capture shows how the host ended'
-        gaps = capture.get('gaps') if isinstance(capture.get('gaps'), list) else []
-        if any(isinstance(gap, str) and ('timed out' in gap or 'could not be launched' in gap) for gap in gaps):
-            return 'its capture says the host timed out or could not be launched'
+        exit_ = capture.get('host_exit')
+        if isinstance(exit_, dict):
+            # The adapter's structured record of how the host ended; older captures have only gap texts.
+            if exit_.get('timed_out') is not False or exit_.get('launched') is not True:
+                return 'its capture says the host timed out or could not be launched'
+        else:
+            gaps = capture.get('gaps') if isinstance(capture.get('gaps'), list) else []
+            if any(isinstance(gap, str) and ('timed out' in gap or 'could not be launched' in gap) for gap in gaps):
+                return 'its capture says the host timed out or could not be launched'
         undecided = [item['id'] for item in map(criterion, case['outcome_criteria']) if not stands(obs, item['id'])]
         return 'no check decided ' + ', '.join(undecided) if undecided else None
     def mark(obs, case, capture, runner):
