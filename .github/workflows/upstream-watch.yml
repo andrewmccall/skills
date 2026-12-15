@@ -47,6 +47,11 @@ jobs:
       - name: Survey the upstreams against main's lock
         id: watch
         run: python scripts/upstream-watch.py --base "$RUNNER_TEMP/main.lock.json" --body "$RUNNER_TEMP/body.md"
+      - name: List the external skills to ablate locally (runs no agent and no model)
+        if: steps.watch.outputs.moved == 'true'
+        env:
+          GH_TOKEN: ''  # reads two lock files; needs no token
+        run: python scripts/upstream-ablation.py --base "$RUNNER_TEMP/main.lock.json" --lock "$LOCK" --body "$RUNNER_TEMP/body.md"
       - name: Push the lock and open or update the PR
         if: steps.watch.outputs.moved == 'true'
         env:

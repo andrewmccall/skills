@@ -105,6 +105,14 @@ comparisons beside the paired runs.
   held-out side the proposer never reads. Read [intake](references/intake.md)
   before installing the hook: `install-hook` changes host configuration, so
   run it with `--dry-run` and let the owner decide.
+- To run the slow weekly loop, use [cycle.py](scripts/cycle.py) `weekly` (or
+  `plan` to see it first). It lists new unreviewed sessions, rescores rework
+  where the owner recorded a `merge.json`, reads saturation and the ledger,
+  reminds about judge probes, screens changed skills, lists upstream lock
+  changes with their ablation, and writes a digest. It edits, registers, judges
+  and sends nothing; trigger probes need `--run-probes` and `--max-runs`. Read
+  [schedule](references/schedule.md) before scheduling it: `print-schedule`
+  prints a cron, launchd or systemd entry and installs nothing.
 
 ## Keep the measurement honest
 

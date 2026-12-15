@@ -572,6 +572,10 @@ The repository may carry Git configuration the reviewed agent wrote, so every gi
 call here turns off the settings that would run a program it names: the
 file-system monitor, hooks, signature display, external diff and text conversion.
 
+The weekly cycle runs this rescore unattended for a task whose directory holds an
+owner-written `merge.json` (see [schedule](schedule.md#record-a-merge-for-the-rework-rescore)),
+and lists the command for every other task.
+
 ## Calibrate before trusting a rubric
 
 Every judge carries a bias: one from the implementer's model family tends to

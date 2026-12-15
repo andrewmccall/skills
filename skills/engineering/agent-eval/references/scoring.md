@@ -929,3 +929,7 @@ python3 scripts/evaluate.py ledger [--ledger <store>/ledger.jsonl]
 lists, per skill, each registered proposal with its surface, roles and the
 verdicts recorded against it, so the owner can see what was tried, adopted, kept
 and removed.
+
+The weekly cycle ([schedule](schedule.md)) lists open proposals and the verdicts
+since its last run, and writes unregistered `external_skill` draft proposals for
+the skills an upstream lock change touched.
