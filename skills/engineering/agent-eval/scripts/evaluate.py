@@ -52,11 +52,22 @@ GATES = ('task_outcome', *PAIRED_COST)
 # an inference from published hill-climbing guides, not a published standard.
 RULE_REQUIRED = ('skill', 'surface', 'held_out')
 RULE_DEFAULTS = {'roles': 'change', 'min_paired_cases': 8, 'noise_baseline_required': True, 'headroom': 0.95, 'gates': list(GATES)}
-# The same rule read two ways. For an external skill the skill must earn its place against the harness without it.
+# The same rule read three ways. For an external skill the skill must earn its place against the harness without it;
+# for a rule (one section, paragraph, list item or lines of a skill's files) the rule must earn its place against
+# the same skill without it.
 ROLES = {'change': {'incumbent': 'the current version', 'candidate': 'the changed version',
                     'adopt': 'adopt the candidate', 'keep': 'keep the current version'},
          'external_skill': {'incumbent': 'the harness without the skill', 'candidate': 'the harness with the skill',
-                            'adopt': 'keep the skill', 'keep': 'remove the skill'}}
+                            'adopt': 'keep the skill', 'keep': 'remove the skill'},
+         'rule': {'incumbent': 'the skill without the rule', 'candidate': 'the skill with the rule',
+                  'adopt': 'keep the rule', 'keep': 'delete the rule'}}
+# Roles that put something already there on trial: the proposal adds no instruction, so it states no lesson.
+TRIALS = ('external_skill', 'rule')
+# How a rule on trial is selected in its file; ablate.py resolves them. One key per selector.
+SELECTORS = ('heading', 'item', 'paragraph', 'line', 'lines')
+# What identifies a rule on trial: the file it is in, its selector and the digest of the removed text are required.
+ABLATION_REQUIRED = ('file', 'selector', 'sha256')
+ABLATION_OPTIONAL = ('lines', 'chars', 'tokens', 'with_sha256', 'without_sha256')
 # Fewer paired cases than this and an A/A comparison says too little about noise to be used as a floor.
 FLOOR_MIN_CASES = 8
 LEDGER_NAME = 'ledger.jsonl'
@@ -1181,17 +1192,72 @@ def against_floor(data, floor=None):
     return found
 
 
+def line_span(value, where):
+    """[first, last], 1-based and inclusive."""
+    if not isinstance(value, list) or len(value) != 2 or any(not isinstance(n, int) or isinstance(n, bool) or n < 1 for n in value) \
+            or value[0] > value[1]:
+        raise ValueError(f'{where} is [first, last]: whole line numbers from 1, first not after last')
+    return value
+
+
+def validate_ablation(value):
+    """The identity of a rule on trial: its file inside the skill, how it was selected, the digest of its text."""
+    if not isinstance(value, dict) or not set(ABLATION_REQUIRED) <= set(value) \
+            or not set(value) <= {*ABLATION_REQUIRED, *ABLATION_OPTIONAL}:
+        raise ValueError('A rule on trial is identified by its ablation: ' + ', '.join(ABLATION_REQUIRED)
+                         + ', and may record ' + ', '.join(ABLATION_OPTIONAL))
+    file = value['file']
+    parts = file.split('/') if isinstance(file, str) else []
+    if not parts or not file.strip() or file.startswith('/') or '\\' in file or any(part in {'', '.', '..'} for part in parts) \
+            or ':' in parts[0]:
+        raise ValueError('ablation.file is a path relative to the skill directory, such as SKILL.md or references/guide.md')
+    selector = value['selector']
+    if not isinstance(selector, dict) or len(selector) != 1 or next(iter(selector)) not in SELECTORS:
+        raise ValueError('ablation.selector has exactly one of ' + ', '.join(SELECTORS))
+    (kind, chosen), = selector.items()
+    if kind == 'lines':
+        line_span(chosen, 'ablation.selector.lines')
+    elif not isinstance(chosen, str) or not chosen.strip():
+        raise ValueError(f'ablation.selector.{kind} is the non-empty text it was selected by')
+    for key in ('sha256', 'with_sha256', 'without_sha256'):
+        if key in value and (not isinstance(value[key], str) or not SHA256.fullmatch(value[key])):
+            raise ValueError(f'ablation.{key} is a SHA-256 digest in lower-case hex')
+    if 'lines' in value:
+        line_span(value['lines'], 'ablation.lines')
+    for key in ('chars', 'tokens'):
+        if key in value and (not isinstance(value[key], int) or isinstance(value[key], bool) or value[key] < 0):
+            raise ValueError(f'ablation.{key} is a whole number')
+    return value
+
+
+def describe_ablation(value):
+    """One line naming a rule on trial, for the report and the ledger listing."""
+    (kind, chosen), = value['selector'].items()
+    shown = f'{chosen[0]}-{chosen[1]}' if kind == 'lines' else repr(chosen if len(chosen) <= 60 else chosen[:57] + '...')
+    where = f", lines {value['lines'][0]}-{value['lines'][1]}" if 'lines' in value and kind != 'lines' else ''
+    cost = f", ~{value['tokens']} tokens" if 'tokens' in value else ''
+    return f"{value['file']}, {kind} {shown}{where}{cost}, text {value['sha256'][:12]}"
+
+
 def validate_rule(rule):
     """A decision rule that code evaluates, with the owner's defaults filled in."""
-    keys = (*RULE_REQUIRED, *RULE_DEFAULTS)
+    keys = (*RULE_REQUIRED, *RULE_DEFAULTS, 'ablation')
     if not isinstance(rule, dict) or not set(RULE_REQUIRED) <= set(rule) or not set(rule) <= set(keys):
         raise ValueError('A decision_rule names the skill and surface under change and the held_out cases, and may set '
-                         + ', '.join(RULE_DEFAULTS))
+                         + ', '.join(RULE_DEFAULTS) + '; a rule on trial adds its ablation')
     full = {**copy.deepcopy(RULE_DEFAULTS), **copy.deepcopy(rule)}
     if any(not isinstance(full[key], str) or not full[key].strip() for key in ('skill', 'surface')):
         raise ValueError('A decision rule names its skill and surface as non-empty text')
     if full['roles'] not in ROLES:
         raise ValueError('A decision rule\'s roles are ' + ' or '.join(ROLES))
+    if full['roles'] == 'rule':
+        # Without its identity a verdict could delete a different rule than the one measured.
+        if 'ablation' not in full:
+            raise ValueError("A decision rule with roles 'rule' identifies the rule on trial in ablation: "
+                             + ', '.join(ABLATION_REQUIRED) + ' (ablate.py writes it)')
+        validate_ablation(full['ablation'])
+    elif 'ablation' in full:
+        raise ValueError("ablation identifies a rule on trial: only a decision rule with roles 'rule' carries it")
     held = full['held_out']
     if held != 'all' and (not isinstance(held, list) or not held or len(set(held)) != len(held)
                           or any(not isinstance(case, str) or not case.strip() for case in held)):
@@ -1422,8 +1488,9 @@ def ledger_listing(entries):
         lines += ['', f'## {skill}', '']
         for entry in (e for e in entries if e['type'] == 'registration' and e['skill'] == skill):
             roles = entry.get('roles', 'change')
+            ablation = (entry.get('decision_rule') or {}).get('ablation')
             lines.append(f"- Proposal {entry['proposal_sha256'][:12]}, {entry['surface']} ({roles.replace('_', ' ')}), "
-                         f"registered {entry['recorded_at']}")
+                         f"registered {entry['recorded_at']}" + (f"; rule {describe_ablation(ablation)}" if ablation else ''))
             verdicts = [e for e in entries if e['type'] == 'verdict' and e['proposal_sha256'] == entry['proposal_sha256']]
             for verdict in verdicts:
                 version = f", version {verdict['skill_version']}" if verdict.get('skill_version') else ''
@@ -1474,6 +1541,11 @@ def decision_section(verdict):
              + ('reached.' if verdict['headroom']['reached'] else 'not reached.'),
              '- Regressed cases: ' + (', '.join(map(cell, verdict['regressed_cases'])) or 'none') + '.']
     lines += [f'- Undecidable: {problem}.' for problem in verdict['undecidable']]
+    ablation = (verdict.get('rule') or {}).get('ablation')
+    if ablation:
+        lines += [f'- Rule on trial: {describe_ablation(ablation)}.',
+                  '- Under these roles `adopt` keeps the rule and `keep` keeps the incumbent, the skill without it: delete '
+                  'the rule. `undecidable` deletes nothing: the rule stays until a decidable retest.']
     lines += ['', '| Term | Difference | Floor | Basis | Paired cases | Beyond | Readable |', '|---|---:|---:|---|---:|---|---|']
     for term in GATES:
         entry = verdict['terms'][term]
@@ -1494,10 +1566,11 @@ def validate_proposal(value):
         raise ValueError("A proposal has schema_version 1, decision 'keep' or 'change', and a reason")
     lessons = value.get('lessons', [])
     rule = value.get('decision_rule')
-    # Testing whether an external skill earns its place changes nothing yet, so it has no lesson to state.
-    trial = isinstance(rule, dict) and rule.get('roles') == 'external_skill'
+    # Testing whether an external skill or a rule earns its place changes nothing yet, so it has no lesson to state.
+    trial = isinstance(rule, dict) and rule.get('roles') in TRIALS
     if not isinstance(lessons, list) or (bool(lessons) if value['decision'] == 'keep' else not (lessons or trial)):
-        raise ValueError("'keep' carries no lessons; 'change' carries at least one, unless it tests an external skill")
+        raise ValueError("'keep' carries no lessons; 'change' carries at least one, unless it puts an external skill or "
+                         'a rule on trial')
     for lesson in lessons:
         evidence = lesson.get('evidence') if isinstance(lesson, dict) else None
         if evidence is None or any(not isinstance(lesson.get(key), str) or not lesson[key].strip() for key in ('cue', 'lesson')) \
@@ -1837,7 +1910,9 @@ def main():
         if args.command == 'proposal':
             value = load(args.file)
             count = validate_proposal(value)
-            print(f'Valid proposal: {"keep the current harness" if not count else f"change, {count} lessons"}'
+            roles = (value.get('decision_rule') or {}).get('roles')
+            trial = {'external_skill': 'change, an external skill on trial', 'rule': 'change, a rule on trial'}.get(roles)
+            print(f'Valid proposal: {"keep the current harness" if value["decision"] == "keep" else trial or f"change, {count} lessons"}'
                   + (', with a retest threshold and an action for each result' if value.get('retest') else '')
                   + (', with a decision rule for compare to evaluate' if value.get('decision_rule') else ''))
             return
