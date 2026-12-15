@@ -65,6 +65,10 @@ criterion needs no judge. It is an argv list, run without a shell by
 - **Contract.** The working directory is the workspace the agent left behind.
   Exit 0 passes the criterion; any other exit status fails it. A check that
   cannot start or does not finish in time decides nothing.
+- **Order.** A case's checks run in the order its criteria are declared, in the
+  workspace itself and not a copy. A check that writes there changes what later
+  checks and the judge see: write checks that leave the workspace as they found
+  it, or declare first the ones that must see it untouched.
 
 Before trusting a check, run it by hand on the untouched fixture, where it should
 fail, and on a known-good result, where it should pass. A grader that crashes
@@ -315,8 +319,9 @@ When a check exits, `outcome.<criterion>` becomes `passed: true` for exit 0 and
 `false` for anything else, with one evidence line that names the command, its
 exit status and the file holding its output under `<output>.logs/`. Every other
 field, and every criterion without a check, is left as it came, for the judge.
-`check` does not set `complete` or coverage: those remain judgements. It records
-what it did for each declared criterion:
+`check` does not set `complete` or coverage: those remain judgements, unless you
+pass [`--mark-complete`](#let-a-check-call-a-run-complete). It records what it
+did for each declared criterion:
 
 ```json
 "checks": {
@@ -339,10 +344,34 @@ criterion then stays as it was:
 - **Already judged.** A criterion a judge decided is kept. `--replace-judged`
   lets the check decide it and records the verdict it replaced as
   `replaced_judgement`. A verdict an earlier `check` wrote is renewed without
-  the flag.
+  the flag; when this pass cannot renew it, the earlier record and verdict stay
+  and `not_renewed` on the record says why.
 
 Runs marked `unusable` or judged exposed are written as they came, unchecked.
 `check` refuses to overwrite its output file or logs directory.
+
+#### Let a check call a run complete
+
+A run enters task success only when it is `complete`, which is a judge's call.
+`--mark-complete` lets `check` make it for a run that needs no judge for its
+outcome. It sets `complete: true` only when all of these hold:
+
+- the run has a `capture`, its own or the matching `--captured` record's, that
+  shows the host ended by itself: neither is marked `unusable`, and the capture
+  lists no gap saying the host timed out or could not be launched. A non-zero
+  host exit does not refuse: that may be the agent's own failure;
+- a check decided every outcome criterion of the case, in this pass or an
+  earlier one whose verdict still stands. One criterion without a check, left
+  undecided or decided by a judge keeps the run incomplete;
+- the run is not judged exposed.
+
+It then records `"completeness": {"set_by": "check", "reason": "…"}` on the
+observation, and the report marks the run `complete set by check`. Coverage is
+not touched: the outcome needs none to count, and routing, questions, decisions
+and useful steps stay unobserved until a judge covers them, so `--strict` still
+fails such a run. A run already complete is a judge's call and is left alone.
+The command prints how many runs it marked and, for each it did not, why.
+Without the flag nothing about completeness changes.
 
 Blind judging works on the criteria left. Without
 [judge probes](session-review.md#probe-the-judge) either order works. With
@@ -373,6 +402,7 @@ runs in a container or a throwaway account.
 
 - **Task success:** evidenced success on all scenario criteria, among complete outcome-observed runs. Report coverage alongside it. With repeated attempts it is the share of runs, not of cases: `observed_runs` counts runs, `observed_cases` distinct cases, and missing observations are listed per case.
 - **Task success interval:** `task_success_ci95_low` and `task_success_ci95_high` are the 95% Wilson score interval for task success over those same runs, N/A when no outcome was observed. It shows how little a small run count settles: 5 passes of 5 spans 0.57 to 1. It treats runs as independent, so repeats of one case make it narrower than the evidence supports. A single score carries no significance test; a [comparison](#replay-and-comparison) reads paired differences per case.
+- **Outcome complete set by check:** `outcome_complete_set_by_check` counts the outcome-observed runs that [`check --mark-complete`](#let-a-check-call-a-run-complete), not a judge, called complete; each such row has `complete_set_by: "check"`.
 - **Unusable runs:** `unusable_runs` counts runs marked `unusable`. They enter no rate, so a high count means the run measured the infrastructure.
 - **Criterion pass rate:** evidenced passes / judged criteria in complete runs, overall and per kind (`criterion_pass_rate_intent`, `_destination`, `_proxy`). Unjudged criteria are excluded and counted in `criteria_judged`. Case findings name failed criteria with kind and severity.
 - **Criteria decided by a check or a judge:** `criteria_decided_by_check` and `criteria_decided_by_judge` split `criteria_judged` by who decided each criterion: a [declared check](#let-a-command-decide-a-criterion) or a judge. Each run's row carries the same two counts for its own criteria, and each criterion its `decided_by` (`check`, `judge` or null when unjudged). A criterion is the check's while the verdict the check recorded stands; one changed afterwards is the judge's.

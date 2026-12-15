@@ -384,6 +384,9 @@ def score(suite, routes, observations):
         if isolation is not None and (not isinstance(isolation, str) or not isolation.strip()):
             raise ValueError('isolation must be a statement or absent')
         unusable, models = obs.get('unusable'), [] if obs.get('models') is None else obs['models']
+        completeness = obs.get('completeness')
+        if completeness is not None and not isinstance(completeness, dict):
+            raise ValueError('completeness records who set complete and why; `evaluate.py check --mark-complete` writes it')
         if unusable is not None and (not isinstance(unusable, str) or not unusable.strip()):
             raise ValueError('unusable must be a reason or absent')
         if not isinstance(models, list) or any(not isinstance(m, str) or not m.strip() for m in models):
@@ -489,6 +492,8 @@ def score(suite, routes, observations):
         rows.append({'id': case_id, 'attempt': attempt, 'category': case.get('category', 'task'),
                      'label': obs.get('label', 'unlabelled'),
                      'provenance': obs.get('provenance', 'unspecified'), 'complete': complete,
+                     # A judge calls a run complete unless a check did, on its own evidence, and said so.
+                     'complete_set_by': 'check' if complete and (completeness or {}).get('set_by') == 'check' else None,
                      'isolation': isolation, 'models': models, 'rubric_exposed': exposed, 'unusable': unusable,
                      'invocations_observed': invocations_observed, 'routing_expected': expected is not None,
                      'routing_pass': routing_pass, 'missing': missing, 'forbidden': forbidden, 'unnecessary': unnecessary,
@@ -539,7 +544,8 @@ def score(suite, routes, observations):
                'routing_pass_rate': ratio(sum(r['routing_pass'] for r in routed), len(routed)),
                'task_success_rate': ratio(sum(r['outcome'] for r in outcomes), len(outcomes)),
                'task_success_ci95_low': low, 'task_success_ci95_high': high,
-               'outcome_observed': len(outcomes), 'unusable_runs': sum(r['unusable'] is not None for r in rows),
+               'outcome_observed': len(outcomes), 'outcome_complete_set_by_check': sum(r['complete_set_by'] == 'check' for r in outcomes),
+               'unusable_runs': sum(r['unusable'] is not None for r in rows),
                'rubric_exposed_cases': sum(r['rubric_exposed'] is True for r in rows),
                'rubric_exposure_judged': sum(r['rubric_exposed'] is not None for r in rows),
                'criterion_pass_rate': pass_rate(judged), **by_kind, 'criteria_judged': len(judged),
@@ -582,6 +588,7 @@ def markdown(report):
               'destination (where the result must run) and proxy (merged, green, tests added); success on proxies alone '
               'does not establish intent. Each judged criterion was decided by a check, a command the suite declares '
               'whose exit status is the verdict, or by a judge; the two counts add up to criteria judged. '
+              'Outcome complete set by check counts the outcome-observed runs that a check, not a judge, called complete. '
               'Cost means use only runs that recorded that field. '
               'Question and decision metrics require complete classification coverage. Ceremony excludes nested supported '
               'calls from cost, but all calls remain visible to route classification. Zero-budget cases are reported '
@@ -608,6 +615,7 @@ def markdown(report):
         findings += r['sequence_errors']
         if r['cost'] is not None and r['cost'] > r['budget']: findings.append('ceremony overspend')
         if not r['complete']: findings.append('incomplete run')
+        if r['complete_set_by']: findings.append('complete set by check')
         if r.get('rubric_exposed'): findings.append('rubric exposed: excluded from rates')
         if r['unusable']: findings.append(f"unusable ({r['unusable']}): excluded from rates")
         findings += ['failed ' + '/'.join(filter(None, [c['kind'], c['severity']])) + (': ' if c['kind'] or c['severity'] else '') + c['id']
@@ -1063,13 +1071,15 @@ def run_check(command, workspace, environment, timeout, log):
     return status, reason
 
 
-def run_checks(suite, suite_path, observations, logs, timeout=300, replace_judged=False, captured=(), pass_env=()):
+def run_checks(suite, suite_path, observations, logs, timeout=300, replace_judged=False, captured=(), pass_env=(),
+               mark_complete=False):
     """Let each declared check decide its criterion for each run that left a workspace.
 
     Returns the observations, with those criteria filled and a `checks` record of what each check did, and a
     tally. Exit 0 passes, any other status fails. A check that cannot run or does not finish leaves the criterion
     unjudged and records why. Unusable and exposed runs are returned as they came. A criterion already judged is
-    kept unless `replace_judged`. Nothing else on an observation changes.
+    kept unless `replace_judged`. Nothing else on an observation changes, unless `mark_complete`: then a run whose
+    host ended by itself and whose every outcome criterion a check decided is marked complete, and says who did it.
     """
     if not number(timeout) or timeout == 0:
         raise ValueError('Check timeout must be positive and finite')
@@ -1081,6 +1091,48 @@ def run_checks(suite, suite_path, observations, logs, timeout=300, replace_judge
     for row in captured:
         workspaces.setdefault(run_key(row), []).append(row)
     tally = dict.fromkeys(['passed', 'failed', 'unjudged', 'kept_as_judged', 'runs_skipped'], 0)
+    if mark_complete:
+        tally.update(marked_complete=0, not_marked=[])
+    def located(obs):
+        """Where the run was captured: (its capture, the runner's record it came from if not its own, why there is none)."""
+        capture, others = obs.get('capture'), workspaces.get(run_key(obs), [])
+        if isinstance(capture, dict) or not others:
+            return capture, None, 'the observation names no captured workspace'
+        # Another variant's workspace is never borrowed: the runner's record must carry this observation's label.
+        same = [row for row in others if None in (row.get('label'), obs.get('label')) or row['label'] == obs['label']]
+        if len(same) == 1:
+            return same[0].get('capture'), same[0], 'the observation names no captured workspace'
+        return None, None, 'several captured runs match this case and attempt' if same else \
+            f"the captured run is labelled {', '.join(sorted(row['label'] for row in others))}, this observation {obs['label']}"
+    def stands(obs, name):
+        """Whether the verdict a check recorded for this criterion is still the one on the observation."""
+        record, entry = (obs.get(key, {}).get(name) if isinstance(obs.get(key), dict) else None for key in ('checks', 'outcome'))
+        return isinstance(record, dict) and isinstance(entry, dict) and isinstance(record.get('passed'), bool) \
+            and entry.get('passed') is record['passed'] and bool(entry.get('evidence'))
+    def incomplete(obs, case, capture, runner):
+        """Why a check may not call this run complete, or None when it may."""
+        if obs.get('unusable') is not None or (runner or {}).get('unusable') is not None:
+            return 'the run is unusable'
+        if obs.get('rubric_exposed') is True:
+            return 'its rubric was exposed'
+        if not isinstance(capture, dict):
+            return 'no capture shows how the host ended'
+        gaps = capture.get('gaps') if isinstance(capture.get('gaps'), list) else []
+        if any(isinstance(gap, str) and ('timed out' in gap or 'could not be launched' in gap) for gap in gaps):
+            return 'its capture says the host timed out or could not be launched'
+        undecided = [item['id'] for item in map(criterion, case['outcome_criteria']) if not stands(obs, item['id'])]
+        return 'no check decided ' + ', '.join(undecided) if undecided else None
+    def mark(obs, case, capture, runner):
+        """With mark_complete, call a run complete when a check may; a judge's own call is left as it is."""
+        if not mark_complete or obs.get('complete') is True:
+            return
+        reason = incomplete(obs, case, capture, runner)
+        if reason:
+            tally['not_marked'].append(f"{case['id']} attempt {run_key(obs)[1]}: {reason}")
+        else:
+            obs['complete'] = True
+            obs['completeness'] = {'set_by': 'check', 'reason': 'the host ended by itself and a check decided every outcome criterion'}
+            tally['marked_complete'] += 1
     home = Path(tempfile.mkdtemp(prefix='check-home-'))
     filled = []
     try:
@@ -1092,7 +1144,9 @@ def run_checks(suite, suite_path, observations, logs, timeout=300, replace_judge
             if declared and (source.get('unusable') is not None or source.get('rubric_exposed') is True):
                 tally['runs_skipped'] += 1
                 declared = []
+            capture, runner, missing = located(source)
             if not declared:
+                mark(source, case, capture, runner)  # never marks: unusable, exposed or with a criterion no check decides
                 filled.append(source)
                 continue
             obs = copy.deepcopy(source)
@@ -1100,16 +1154,6 @@ def run_checks(suite, suite_path, observations, logs, timeout=300, replace_judge
             outcome, records = obs.setdefault('outcome', {}), obs.setdefault('checks', {})
             if not isinstance(outcome, dict) or not isinstance(records, dict):
                 raise ValueError(f"{case['id']}: outcome and checks are objects keyed by criterion")
-            capture, others = obs.get('capture'), workspaces.get(run_key(obs), [])
-            missing = 'the observation names no captured workspace'
-            if not isinstance(capture, dict) and others:
-                # Another variant's workspace is never borrowed: the runner's record must carry this observation's label.
-                same = [row for row in others if None in (row.get('label'), obs.get('label')) or row['label'] == obs['label']]
-                if len(same) == 1:
-                    capture = same[0].get('capture')
-                else:
-                    missing = 'several captured runs match this case and attempt' if same else \
-                        f"the captured run is labelled {', '.join(sorted(row['label'] for row in others))}, this observation {obs['label']}"
             workspace = capture.get('workspace') if isinstance(capture, dict) else None
             if isinstance(workspace, str) and workspace and Path(workspace).is_absolute():
                 workspace, missing = Path(workspace).resolve(), f'the captured workspace is not a directory: {workspace}'
@@ -1155,9 +1199,13 @@ def run_checks(suite, suite_path, observations, logs, timeout=300, replace_judge
                                          'evidence': [f"check: {shlex.join(command)} exited {status}; output: {record['log']}"]}
                 if record['reason'] != 'already judged, and kept':
                     tally['unjudged' if record['passed'] is None else 'passed' if record['passed'] else 'failed'] += 1
+                if record['passed'] is None and stands(obs, name):
+                    # An earlier check's verdict still stands: keep its record, and say why this pass did not renew it.
+                    record = {**before, 'not_renewed': record['reason']}
                 records[name] = record
             if unjudged and not outcome:
                 del obs['outcome']
+            mark(obs, case, capture, runner)
             filled.append(obs)
     finally:
         shutil.rmtree(home, ignore_errors=True)
@@ -1200,6 +1248,9 @@ def main():
     checking.add_argument('--timeout', type=float, default=300, help='Seconds per check; one that runs out leaves its criterion unjudged')
     checking.add_argument('--replace-judged', action='store_true',
                           help='Let a check decide a criterion a judge already decided; the replaced verdict is recorded')
+    checking.add_argument('--mark-complete', action='store_true',
+                          help='Mark a run complete when its capture shows the host ended by itself and a check decided '
+                               'every outcome criterion; coverage is left as it is')
     checking.add_argument('--pass-env', action='append', default=[], metavar='NAME',
                           help='An environment variable a check needs, passed through as it is; repeatable. '
                                'By default a check sees a cleaned PATH, an empty HOME and locale settings only')
@@ -1256,7 +1307,7 @@ def main():
                     raise ValueError(f'Refusing to overwrite checked observations: {args.output if args.output.exists() else logs}')
                 filled, tally = run_checks(suite, suite_path, read_observations(args.observations), logs, args.timeout,
                                            args.replace_judged, read_observations(args.captured) if args.captured else (),
-                                           args.pass_env)
+                                           args.pass_env, args.mark_complete)
                 args.output.parent.mkdir(parents=True, exist_ok=True)
                 with args.output.open('x') as stream:
                     stream.writelines(json.dumps(observation) + '\n' for observation in filled)
@@ -1264,6 +1315,10 @@ def main():
                 print(f"Checks: {tally['passed']} passed, {tally['failed']} failed, {tally['unjudged']} left unjudged; "
                       f"{tally['kept_as_judged']} already judged and kept; {tally['runs_skipped']} unusable or exposed runs skipped"
                       + (f'; output in {logs}' if logs.is_dir() else ''))
+                if args.mark_complete:
+                    print(f"Marked complete: {tally['marked_complete']} runs")
+                    for line in tally['not_marked']:
+                        print(f'Not marked complete: {line}')
                 return
             report = score(suite, routes, read_observations(args.observations))
             report['profile'] = profile.get('name')

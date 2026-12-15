@@ -501,6 +501,153 @@ class ScoringTests(Layout):
         self.assertEqual((summary['criteria_decided_by_check'], summary['criteria_decided_by_judge'], summary['task_success_rate']), (2, 2, 0))
 
 
+class MarkCompleteTests(Layout):
+    """With --mark-complete, a check may call a run complete; without it, completeness stays a judge's call."""
+
+    COVERAGE = {'invocations': False, 'actions': False, 'questions': False, 'decisions': False}
+
+    def setUp(self):
+        super().setUp()
+        self.grader('never.py', 'raise SystemExit(0)\n')
+        self.suite['scenarios'][0]['outcome_criteria'] = self.suite['scenarios'][0]['outcome_criteria'][:2]
+        self.write()
+
+    def ran(self, **changes):
+        """An adapter's observation of a host that ended by itself; a non-zero host exit is a gap, not a reason to refuse."""
+        workspace = self.workspace()
+        return self.captured(**{'coverage': dict(self.COVERAGE), 'rubric_exposed': None, **changes,
+                                'capture': {'host': 'stub', 'workspace': str(workspace), 'gaps': ['codex exited 1; see stderr.txt']}})
+
+    def marked(self, observation, **options):
+        (obs,), tally = evaluate.run_checks(self.suite, self.suite_path, [observation],
+                                            self.root / f'logs-{len(list(self.root.glob("logs-*")))}', mark_complete=True, **options)
+        return obs, tally
+
+    def test_a_run_every_check_decided_is_marked_complete_and_says_who_did_it(self):
+        source = self.ran()
+        obs, tally = self.marked(source)
+        self.assertIs(obs['complete'], True)
+        self.assertEqual(obs['completeness'], {'set_by': 'check', 'reason': 'the host ended by itself and a check decided every outcome criterion'})
+        self.assertEqual((tally['marked_complete'], tally['not_marked']), (1, []))
+        # Nothing but the verdicts, their record and completeness changed: coverage is as the adapter left it.
+        self.assertEqual(obs['coverage'], self.COVERAGE)
+        self.assertEqual({key: value for key, value in obs.items() if key not in ('outcome', 'checks', 'complete', 'completeness')},
+                         {key: value for key, value in source.items() if key != 'complete'})
+        report = evaluate.score(self.suite, None, [obs])
+        summary, row = report['summary'], report['cases'][0]
+        self.assertEqual((summary['outcome_observed'], summary['task_success_rate'], summary['outcome_complete_set_by_check']), (1, 1, 1))
+        self.assertEqual((summary['criteria_judged'], summary['criteria_decided_by_check']), (2, 2))
+        self.assertEqual((row['complete'], row['complete_set_by']), (True, 'check'))
+        # The outcome counts; nothing that needs a judge's coverage does.
+        self.assertEqual((row['invocations_observed'], row['avoidable_questions'], row['missed_decisions'], row['first_useful_step']),
+                         (False, None, None, None))
+        self.assertIn('complete set by check', evaluate.markdown(report))
+        self.assertIn('| outcome complete set by check | 1 |', evaluate.markdown(report))
+        failing, _ = self.marked({**self.ran(), 'capture': {'workspace': str(self.workspace(retries=0)), 'gaps': []}})
+        self.assertEqual((failing['complete'], failing['outcome']['retries_succeed']['passed']), (True, False))
+        self.assertEqual(evaluate.score(self.suite, None, [failing])['summary']['task_success_rate'], 0)
+
+    def test_without_the_flag_nothing_about_completeness_changes(self):
+        (obs,), tally = self.checked([self.ran()])
+        self.assertIs(obs['complete'], False)
+        self.assertNotIn('completeness', obs)
+        self.assertEqual(set(tally), {'passed', 'failed', 'unjudged', 'kept_as_judged', 'runs_skipped'})
+        report = evaluate.score(self.suite, None, [obs])
+        self.assertEqual((report['summary']['outcome_observed'], report['summary']['outcome_complete_set_by_check']), (0, 0))
+        self.assertIsNone(report['cases'][0]['complete_set_by'])
+
+    def test_each_condition_that_fails_leaves_the_run_incomplete_and_says_why(self):
+        timed_out = self.ran()
+        timed_out['capture']['gaps'] = ['codex timed out after 1700 s']
+        unlaunched = self.ran()
+        unlaunched['capture']['gaps'] = ['codex could not be launched: [Errno 2] No such file or directory']
+        for name, source, reason in [
+                ('unusable', self.ran(unusable='timeout'), 'the run is unusable'),
+                ('exposed', self.ran(rubric_exposed=True), 'its rubric was exposed'),
+                ('timeout gap', timed_out, 'its capture says the host timed out or could not be launched'),
+                ('launch gap', unlaunched, 'its capture says the host timed out or could not be launched'),
+                ('judged criterion', self.ran(outcome={'interface_kept': {'passed': True, 'evidence': ['judge']}}), 'no check decided interface_kept'),
+                ('no capture', self.captured(coverage=dict(self.COVERAGE)), 'no capture shows how the host ended')]:
+            obs, tally = self.marked(source)
+            self.assertIs(obs['complete'], False, name)
+            self.assertNotIn('completeness', obs, name)
+            self.assertEqual((tally['marked_complete'], tally['not_marked']), (0, [f'fix-queue attempt 1: {reason}']), name)
+            self.assertEqual(evaluate.score(self.suite, None, [obs])['summary']['outcome_observed'], 0, name)
+
+    def test_a_criterion_no_check_decided_keeps_the_run_incomplete(self):
+        self.grader('never.py', 'import time\ntime.sleep(60)\n')
+        obs, tally = self.marked(self.ran(attempt=2), timeout=0.5)
+        self.assertIs(obs['complete'], False)
+        self.assertEqual(tally['not_marked'], ['fix-queue attempt 2: no check decided interface_kept'])
+        self.suite['scenarios'][0]['outcome_criteria'].append('explained')
+        self.grader('never.py', 'raise SystemExit(0)\n')
+        obs, tally = self.marked(self.ran())
+        self.assertIs(obs['complete'], False)
+        self.assertEqual(tally['not_marked'], ['fix-queue attempt 1: no check decided explained'])
+        self.suite['scenarios'][0]['outcome_criteria'] = ['explained']
+        obs, tally = self.marked(self.ran())
+        self.assertEqual((obs.get('complete'), tally['not_marked']), (False, ['fix-queue attempt 1: no check decided explained']))
+
+    def test_a_runner_record_marked_unusable_refuses_and_a_usable_one_serves(self):
+        judged = {'case_id': 'fix-queue', 'label': 'candidate', 'complete': False, 'coverage': dict(self.COVERAGE)}
+        obs, tally = self.marked(judged, captured=[self.ran(unusable='timeout')])
+        self.assertIs(obs['complete'], False)
+        self.assertEqual(tally['not_marked'], ['fix-queue attempt 1: the run is unusable'])
+        obs, tally = self.marked(judged, captured=[self.ran()])
+        self.assertEqual((obs['complete'], obs['completeness']['set_by'], tally['marked_complete']), (True, 'check', 1))
+
+    def test_a_judges_own_call_is_left_alone(self):
+        source = self.ran(complete=True)
+        obs, tally = self.marked(source)
+        self.assertIs(obs['complete'], True)
+        self.assertNotIn('completeness', obs)
+        self.assertEqual((tally['marked_complete'], tally['not_marked']), (0, []))
+        report = evaluate.score(self.suite, None, [obs])
+        self.assertEqual((report['cases'][0]['complete_set_by'], report['summary']['outcome_complete_set_by_check']), (None, 0))
+        self.assertNotIn('complete set by check', evaluate.markdown(report).split('## Cases')[1])
+        # A note that a check set it means nothing once the run is not complete, and its shape is checked.
+        stale = {**obs, 'complete': False, 'completeness': {'set_by': 'check', 'reason': 'x'}}
+        self.assertIsNone(evaluate.score(self.suite, None, [stale])['cases'][0]['complete_set_by'])
+        with self.assertRaisesRegex(ValueError, 'completeness records'):
+            evaluate.score(self.suite, None, [{**obs, 'completeness': 'check'}])
+
+    def test_verdicts_an_earlier_check_wrote_count_when_this_pass_cannot_renew_them(self):
+        source = self.ran()
+        (first,), _ = self.checked([source])
+        self.assertIs(first['complete'], False)
+        Path(first['capture']['workspace']).rename(self.root / 'moved-away')
+        obs, tally = self.marked(first)
+        self.assertEqual((tally['unjudged'], tally['marked_complete']), (2, 1))
+        self.assertIs(obs['complete'], True)
+        for name in ['retries_succeed', 'interface_kept']:
+            record = obs['checks'][name]
+            self.assertEqual({key: value for key, value in record.items() if key != 'not_renewed'}, first['checks'][name])
+            self.assertIn('the captured workspace is not a directory', record['not_renewed'])
+            self.assertEqual(obs['outcome'][name], first['outcome'][name])
+        self.assertEqual(evaluate.score(self.suite, None, [obs])['summary']['criteria_decided_by_check'], 2)
+        # Once a judge changes one of those verdicts it is no longer a check's, and the run is the judge's to complete.
+        first['outcome']['interface_kept'] = {'passed': False, 'evidence': ['a judge read the diff']}
+        obs, tally = self.marked(first)
+        self.assertIs(obs['complete'], False)
+        self.assertEqual(tally['not_marked'], ['fix-queue attempt 1: no check decided interface_kept'])
+
+    def test_the_command_takes_the_flag_and_reports_what_it_marked(self):
+        (self.root / 'run.jsonl').write_text('\n'.join(json.dumps(row) for row in [
+            self.ran(), self.ran(attempt=2, unusable='timeout'), self.ran(attempt=3, complete=True)]))
+        plain = self.cli('check', '--observations', self.root / 'run.jsonl', '--output', self.root / 'plain.jsonl')
+        self.assertEqual(plain.returncode, 0, plain.stderr)
+        self.assertNotIn('complete', plain.stdout)
+        self.assertEqual([row['complete'] for row in evaluate.read_observations(self.root / 'plain.jsonl')], [False, False, True])
+        result = self.cli('check', '--observations', self.root / 'run.jsonl', '--output', self.root / 'marked.jsonl', '--mark-complete')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Marked complete: 1 runs', result.stdout)
+        self.assertIn('Not marked complete: fix-queue attempt 2: the run is unusable', result.stdout)
+        self.assertNotIn('attempt 3', result.stdout)
+        rows = evaluate.read_observations(self.root / 'marked.jsonl')
+        self.assertEqual([row['complete'] for row in rows], [True, False, True])
+        self.assertEqual(['completeness' in row for row in rows], [True, False, False])
+
+
 class BlindJudgingTests(Layout):
     """Checks decide their criteria after a blind judge, probes included, has decided the rest."""
 
