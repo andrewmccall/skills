@@ -135,6 +135,9 @@ an external skill), pre-registration and the experiment ledger.
 stand-in hosts. `test_intake.py` covers the session index a host hook feeds,
 drafting a case from a session, the case status, origin and split fields,
 the held-out refusal, saturation and hook installation into temporary homes.
+`test_cycle.py` covers the weekly cycle's digest, its launch cap and the
+schedule entries it prints, and the script the Upstream watch uses to add a
+"Behavioural check, to run locally" section to its PR body.
 `validate` now also prints a
 `Runnable:` line counting the cases that declare a fixture and the criteria that
 declare a check; on the frozen suites both are zero. `test_adapter.py` drives the reference

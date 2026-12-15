@@ -277,6 +277,8 @@ evidence earns it, its own
 [profile](../skills/engineering/auto-drew/eval/guide.md) gives it the capability
 catalogue, the store and the review notes, and another bundle or a project adds
 its own the [same way](../skills/engineering/agent-eval/references/profiles.md).
+To grow a suite from real sessions, follow its [intake guide](../skills/engineering/agent-eval/references/intake.md);
+to run the proposal-only weekly cycle, its [schedule guide](../skills/engineering/agent-eval/references/schedule.md).
 Review artifacts live in `~/.agent/auto-drew/`, grouped
 by project (a Git worktree files under its main checkout), task and run, with an
 explicit path override. Follow [Evaluate real sessions](../skills/engineering/agent-eval/references/session-review.md)
