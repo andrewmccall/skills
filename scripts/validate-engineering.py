@@ -53,7 +53,8 @@ def validate():
     metadata=subprocess.run([sys.executable,str(ROOT/'scripts/host-metadata.py'),'--check',str(source)],capture_output=True,text=True)
     if metadata.returncode:
         raise ValueError('Host metadata is stale; run scripts/package-engineering-plugin.sh\n'+metadata.stdout)
-    for path in source.rglob('*'):
+    scanned=[path for base in (source,ROOT/'evals',ROOT/'docs') for path in base.rglob('*')]
+    for path in scanned:
         if path.is_file() and '__pycache__' not in path.parts and path.suffix in {'.md','.json','.jsonl','.yaml','.py','.sh','.txt'}:
             found=re.search(r'\b(survival|ashes|footsteps)\b',path.read_text(),re.I)
             if found:

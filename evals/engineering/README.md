@@ -61,8 +61,8 @@ to measure instruction changes; its validation checks only rubric structure.
 
 The suite also retains four frozen boundary cases from the joint-delivery review:
 joint TODO completion, an explicitly local-only slice, current documentation and
-decision coverage, and a routine change requiring no ADR. Their source is
-`~/.agent/auto-drew/sproozi-915d7831/mcp-joint-delivery/regression-suite.json`.
+decision coverage, and a routine change requiring no ADR. Their source is a
+regression suite saved with that review in the owner's private store.
 The saved review motivates the instruction changes; these prospective cases do
 not establish improved candidate behaviour.
 
