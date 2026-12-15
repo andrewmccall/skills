@@ -654,12 +654,21 @@ proposal for the skill's owner. Nothing you write is applied, registered or run 
    | Environment | A missing dependency, permission, credential or network route; a sandbox limit | No |
    | Tool | A tool returned wrong, truncated or misleading output | No |
    | Judge or observation | A verdict the evidence does not support; a missing transcript | No |
+   | Copied example | The failure repeats a pattern the agent read nearby: an existing file, a suppression comment, a legacy workaround | Only if the example is in the skill |
    | Skill instructions | The agent had what it needed, and an instruction was absent, wrong, unread or never triggered | Perhaps |
 
    Do not default to the instructions because they are what you can edit. A rule written for a failure the
    environment, a tool or the judge caused turns the next score green and fixes nothing. Name such failures and
    their layer in your reason; they earn no edit. One root cause is one finding. If the layer is uncertain, propose
    nothing for it.
+
+   **Look for a copied example before blaming a missing instruction.** Agents copy what they read. When a failure
+   repeats a pattern the agent read nearby, in an existing file, a suppression comment or a legacy workaround,
+   attribute it to that example. The fix is to correct or delete the example, or to ban the pattern with a check
+   that also clears every existing violation, before any instruction. When the example is outside `skill/`, the
+   fix is not yours to make here: name the example, where the transcript read it and the fix in your reason, and
+   keep the skill as it is. When the example is in `skill/` (a code sample, a template, a quoted workaround),
+   correct or delete it; that is your one change.
 3. **Keeping the skill as it is is a valid and expected answer.** Most rounds should end in `keep`. A change the
    evidence does not argue for is a regression: it costs context on every later task and buys nothing. One retry,
    one slow search or one odd phrasing with no consequence earns `keep`.
