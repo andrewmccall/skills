@@ -594,3 +594,6 @@ harness as it is. Follow [improvement](improvement.md) for whether any change is
 earned, finding friction, attributing a failure to its layer, earning a reusable
 lesson, the proposal, and the probe and paired retest that decide whether a
 change stays.
+
+When the reviewed task would make a good regression case, `intake.py draft`
+turns the session into a candidate case; see [intake](intake.md#draft-a-case).

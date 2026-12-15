@@ -41,6 +41,16 @@ with severity `critical`, `major` or `minor`; names count as unclassified.
 as `<id>::<variant-id>`. `category` is optional: `task` (the default), `positive`,
 `negative`, `boundary` or `composition`. `fixture` and `check` are optional.
 
+Cases drafted from real sessions also carry `status` (`candidate`, `active` or
+`retired`, the last with `retired_reason`), `origin` (the session the case came
+from) and `split` (`train` or `held-out`); see [intake](intake.md#case-status-origin-and-split).
+When any case uses them, `validate` prints a `Status:` line counting each status
+and split. It refuses a suite with held-out cases inside a Git working tree that
+has a remote unless `--allow-public-held-out` is given. With `--report` (repeatable)
+or `--ledger` it lists saturated cases, those that passed every usable run in at
+least `--saturation-runs` runs (3 by default), and recommends retiring or hardening
+them without changing anything.
+
 ### Fixtures and checks, for a case a machine can start and decide
 
 `fixture` is the starting repository state the case needs: a directory, as a

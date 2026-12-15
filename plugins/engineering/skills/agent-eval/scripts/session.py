@@ -43,14 +43,23 @@ def project_identity(project):
     return main / project.relative_to(top)
 
 
-def review_directory(project, case_id, label, store=None):
-    def name(value):
-        safe = re.sub(r'[^a-zA-Z0-9._-]+', '-', value).strip('.-')[:64] or 'task'
-        if safe != value:
-            safe += '-' + hashlib.sha256(value.encode()).hexdigest()[:8]
-        return safe
+def store_name(value):
+    """A store directory name for any text: safe characters, with a hash when anything had to be replaced."""
+    safe = re.sub(r'[^a-zA-Z0-9._-]+', '-', value).strip('.-')[:64] or 'task'
+    if safe != value:
+        safe += '-' + hashlib.sha256(value.encode()).hexdigest()[:8]
+    return safe
+
+
+def project_key(project):
+    """A project's directory in the store: its main checkout's name and a hash of that checkout's path."""
     project = project_identity(project)
-    project_id = name(project.name) + '-' + hashlib.sha256(str(project).encode()).hexdigest()[:8]
+    return store_name(project.name) + '-' + hashlib.sha256(str(project).encode()).hexdigest()[:8]
+
+
+def review_directory(project, case_id, label, store=None):
+    name = store_name
+    project_id = project_key(project)
     root = (store or Path.home() / DEFAULT_STORE).expanduser().resolve()
     run = name(label) + '-' + datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
     return root / project_id / name(case_id) / run

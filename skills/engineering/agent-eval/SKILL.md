@@ -98,6 +98,13 @@ comparisons beside the paired runs.
   whether its description loads it on the prompts it is for and not on near
   misses; `screen` ranks skills by the context they always occupy. Read
   [triggering](references/triggering.md) first.
+- To grow a suite from real work, use [intake.py](scripts/intake.py): a host's
+  own end-of-session hook `record`s where each session's record is, `list`
+  shows them, and `draft` turns a reviewed session into a candidate case whose
+  criteria a person writes before reading the outcome; `split` keeps a
+  held-out side the proposer never reads. Read [intake](references/intake.md)
+  before installing the hook: `install-hook` changes host configuration, so
+  run it with `--dry-run` and let the owner decide.
 
 ## Keep the measurement honest
 

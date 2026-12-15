@@ -132,7 +132,10 @@ including the environment a check runs in. `test_decision_rule.py` covers the
 noise floor, the ordered decision rule (including the reversed roles that decide
 an external skill), pre-registration and the experiment ledger.
 `test_trigger.py` covers the trigger probe and the skill cost screen against
-stand-in hosts. `validate` now also prints a
+stand-in hosts. `test_intake.py` covers the session index a host hook feeds,
+drafting a case from a session, the case status, origin and split fields,
+the held-out refusal, saturation and hook installation into temporary homes.
+`validate` now also prints a
 `Runnable:` line counting the cases that declare a fixture and the criteria that
 declare a check; on the frozen suites both are zero. `test_adapter.py` drives the reference
 adapter against stand-in host CLIs. None makes a model call.
@@ -144,5 +147,12 @@ Execution evidence, all from December 2026:
 | Claude Code | Hosted model, 2.1.347, through the adapter with the neutral workspace and a clean home: three short runs. Without `--skill` only the host's built-in skills were listed; with it the skill was listed with its description, and one run applied it through the `Skill` tool. Tokens read from the transcript equalled the host's own total | Attempts, probes and checks with a live agent; sub-agent usage |
 | Codex | Stand-in model, codex-cli 0.177.1, through the adapter with a clean home: the request the CLI sent showed installed skills by name and file path only, no description (`--disable omit_skill_descriptions` adds them), and four bundled skills in every clean home. `session.py` read the stream and the saved rollout, with usage | Any run with a hosted model; child rollouts |
 | Copilot CLI | Stand-in model, 1.0.125, in its documented offline mode through the adapter, with and without `--skill`: skills were listed with descriptions, and usage records were in the saved event log | Any run with a hosted model; skill, subagent and error events, which follow the schema the CLI ships and were not seen in a file |
+
+The intake hook (`intake.py record`) fired at the end of one hosted Claude Code
+session (Stop, then SessionEnd), and against the stand-in model at the end of
+`codex exec` (Stop and SessionEnd, once its hooks were trusted) and of a Copilot
+CLI run (agentStop and sessionEnd, in a trusted folder; the event log was written
+after the hook ran). Codex's interactive hook trust screen and Copilot's
+interactive mode were not exercised.
 
 None of this is a measurement of Auto Drew or of any agent's behaviour.
