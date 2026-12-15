@@ -135,7 +135,10 @@ an external skill), pre-registration and the experiment ledger.
 stand-in hosts. `test_intake.py` covers the session index a host hook feeds,
 drafting a case from a session, the case status, origin and split fields,
 the held-out refusal, saturation and hook installation into temporary homes.
-`test_cycle.py` covers the weekly cycle's digest, its launch cap and the
+`test_propose.py` covers the proposer's packet, the held-out leak and copy
+refusals and its collection, with stand-in hosts; one hosted Claude Code run on a
+synthetic packet showed that collection works on a real agent's output, not that
+its proposals are good. `test_cycle.py` covers the weekly cycle's digest, its launch cap and the
 schedule entries it prints, and the script the Upstream watch uses to add a
 "Behavioural check, to run locally" section to its PR body.
 `validate` now also prints a

@@ -227,6 +227,8 @@ differ as much as the candidate does, the retest will not show the change.
 3. Hold out a few cases that the author of the change, human or agent, never
    reads. A change written with every case in view can fit those cases and break
    their neighbours; the held-out cases are where that shows.
+   [propose.py](../scripts/propose.py) packs exactly this for an agent author:
+   train traces, held-out scores only. See [proposer](proposer.md).
 4. Make the smallest change and run repository tests and contract checks.
 5. With `retest` or `decision_rule` already written and registered, run the
    baseline twice (the second run is the noise baseline) and the candidate,

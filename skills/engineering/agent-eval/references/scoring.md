@@ -781,6 +781,9 @@ result, `if_better`, `if_same` and `if_worse`, all four as non-empty text. A
 retest whose three actions are the same text is refused: if every result leads to
 the same action, the retest decides nothing.
 
+A proposal drafted by an agent comes from `propose.py collect`, which has already
+checked it with `proposal`; see [proposer](proposer.md).
+
 ### Decision rule
 
 `decision_rule` is the structured form of a retest, optional on a `change` and

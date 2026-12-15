@@ -172,6 +172,12 @@ Improve from evidence, not taste:
   beyond the noise floor from a second run of the incumbent, else keep).
   `evaluate.py register` records it in the experiment ledger before any
   candidate runs; `evaluate.py ledger` lists what was tried and decided.
+- To have an agent draft the change, use [propose.py](scripts/propose.py):
+  `pack` gives it the train cases' raw traces, the held-out cases as scores only
+  and a copy of the skill; `run` launches it through the adapter; `collect`
+  checks its one bounded change and writes `proposal.json` and `change.diff`
+  without applying or registering anything. Read [proposer](references/proposer.md)
+  first; `keep` is a complete result.
 - Keep an instruction change only when a paired retest shows better outcomes;
   otherwise revert it. Objectively broken instructions, dependencies and paths
   can be fixed at once.
