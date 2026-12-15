@@ -162,6 +162,9 @@ decision or check.
   (`../principle-encode-lessons-in-structure/SKILL.md`): writing the same
   instruction a second time. Make it a lint, flag, runtime check or script
   instead.
+- **Leave No Residue** (`references/leave-no-residue.md`): about to add a
+  file, rule or doc, or before a handoff. Keep what a reader needs; remove what
+  you created.
 
 ## Agents
 
@@ -243,9 +246,6 @@ the task folder.
 Before reporting done, compare the evidence with every Done line of each task
 the request authorised. Continue unfinished in-scope lines; defer one only when
 the user changes scope or a named blocker stops it.
-If you created anything beyond the deliverable and TODO, read
-[leave no residue](references/leave-no-residue.md): remove only what you created
-that nothing delivers or cites; `scripts/task.py --residue` lists candidates.
 Report what changed, each Done line with its evidence and the revision it ran
 on, and what remains unverified. A plan, a generated test, a green build or
 another agent's summary does not by itself prove user-visible behaviour.

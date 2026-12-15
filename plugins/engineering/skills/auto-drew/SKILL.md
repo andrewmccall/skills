@@ -11,10 +11,9 @@ every current requirement, and prove it on the surface where it runs.
 ## Harness
 
 On Claude Code, Codex or Copilot CLI, map this skill's generic tool names
-(subagent, question and skill tools) with this folder's
-`references/harness/<host>.md`, read once per session. Read routed skills with
-your file-read tool at `../<name>/SKILL.md` beside this one; the skill tool
-refuses most of them.
+(subagent, question, skill) with `references/harness/<host>.md`, read once
+per session. Read routed skills with your file-read tool at
+`../<name>/SKILL.md` beside this one; the skill tool refuses most of them.
 
 ## Triggers
 
@@ -62,16 +61,16 @@ before; a trivial task reaches none.
 - Opening, updating or watching a PR → [PR follow-through](references/pr-follow-through.md).
 - Starting an agent → see Agents below.
 
-A named file missing at its path: say so once, continue with ordinary
-judgement, and point to `auto-drew-setup`. An explicit request for a specialist
-sets its scope; installation alone never earns a read.
+A named file missing: say so once, continue with ordinary judgement, and point
+to `auto-drew-setup`. An explicit request for a specialist sets its scope;
+installation alone never earns a read.
 
 ## Principles
 
-Each line gives a moment and the gist of a principle; the gist is not the
-principle. When a moment arrives in non-trivial work, read that leaf in full
-before acting on it. In your report, cite only files you read this session
-that changed a decision or a check.
+Each line gives a moment and a principle's gist, which is not the principle:
+in non-trivial work, read the leaf in full when its moment arrives, before
+acting. Cite in your report only files read this session that changed a
+decision or check.
 
 **Core**
 
@@ -163,6 +162,9 @@ that changed a decision or a check.
   (`../principle-encode-lessons-in-structure/SKILL.md`): writing the same
   instruction a second time. Make it a lint, flag, runtime check or script
   instead.
+- **Leave No Residue** (`references/leave-no-residue.md`): about to add a
+  file, rule or doc, or before a handoff. Keep what a reader needs; remove what
+  you created.
 
 ## Agents
 
@@ -191,8 +193,8 @@ when evidence changes the problem.
     report a miss as a finding and ask its owner before changing it.
   - A defect seen in the running product: Done names where it was seen (prod, a
     released app, a device) and the report says whether the fix runs there yet.
-  - Ask only about requirements, preferences or trade-offs that belong to the
-    human and remain open. Carry forward earlier answers and authority.
+  - Ask only about open requirements, preferences or trade-offs that belong to
+    the human. Carry forward earlier answers and authority.
 - **Choose work.** Take the smallest useful, verifiable slice. First name any
   open decision that could invalidate it; resolve it, or record why it can
   wait. Continue independent work while a decision waits.
@@ -231,14 +233,13 @@ report; tick a box only with evidence.
 
 At those boundaries run this skill's `scripts/task.py` by absolute path to retain
 the TODO version and link the session; [tracing](references/tracing.md) has its
-flags and session formats. If it is unavailable, keep the Markdown and say the
-retained history is incomplete.
+flags. Without it, keep the Markdown and say retained history is incomplete.
 
 ## Waiting
 
-Wait once per phase: chain the phase's waiting into one background command with
-a deadline, then end your turn. Before any wait, commit work in progress and
-write long-run output to the task folder.
+Wait once per phase: one background command with a deadline, then end your
+turn. Before any wait, commit work in progress and write long-run output to
+the task folder.
 
 ## Completion
 
