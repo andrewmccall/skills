@@ -188,6 +188,20 @@ lead to the same action, the retest cannot change the decision: do not run it;
 take the action. An instruction, dependency or path that is objectively broken,
 such as a pointer to a missing file, needs no retest either.
 
+To have code decide, add a [`decision_rule`](scoring.md#decision-rule) as well:
+the skill and surface under change, the held-out cases, and the gates in order.
+Its defaults are the owner's: outcome first, then wall time, then tokens, each
+only beyond its noise floor, and no case may regress. Then register the proposal
+with `evaluate.py register` **before** the first candidate run. Registration puts
+the proposal's digest and time in the [ledger](scoring.md#experiment-ledger);
+`compare --proposal` refuses a proposal registered after a candidate run, and a
+proposal edited since registration is a new, unregistered one.
+
+To test whether an external skill earns its place, write the same rule with
+`"roles": "external_skill"`: the harness without the skill is the incumbent, the
+harness with it the candidate, and the verdict reads keep or remove the skill.
+Name in the proposal which cases you expect to regress without it.
+
 ## Probe before a paired retest
 
 A paired retest is expensive. First find out whether the change alters behaviour
@@ -198,6 +212,10 @@ baseline's, the change is not what moved them. This contrast needs no rubric and
 proves nothing about quality. It tells you which edits are worth a retest and
 which to drop.
 
+Run the baseline twice in the same probe and you have the start of a
+[noise floor](scoring.md#noise-floor): when two runs of the current harness
+differ as much as the candidate does, the retest will not show the change.
+
 ## Paired retest
 
 1. Preserve the baseline and identify the specific failure to fix.
@@ -207,17 +225,21 @@ which to drop.
    reads. A change written with every case in view can fit those cases and break
    their neighbours; the held-out cases are where that shows.
 4. Make the smallest change and run repository tests and contract checks.
-5. With `retest` already written, rerun paired tasks from the same starting
-   revision and inputs and comparable models, tools and permissions, with
-   variant labels hidden from the judge by `blind.py`. State each variant's
+5. With `retest` or `decision_rule` already written and registered, run the
+   baseline twice (the second run is the noise baseline) and the candidate,
+   from the same starting revision and inputs and comparable models, tools and
+   permissions, with variant labels hidden from the judge by `blind.py`. State each variant's
    isolation and judge its rubric exposure. Record harness revision and actual
    model and installed skill versions or snapshots when available. Keep failed
    and non-adherent runs; check from the transcript that each variant actually
    read what it claims to have read.
-6. Use `evaluate.py compare` and decide on its Outcomes table and the paired
-   differences per case: outcome first, then time and tokens only on the cases
-   whose outcome is level. Route use,
-   ceremony and expected-route misses are diagnostics that explain a difference;
+6. Use `evaluate.py compare --noise-baseline` and decide on its Outcomes table,
+   the paired differences per case and each term's floor: outcome first, then
+   time and tokens only on the cases whose outcome is level, and only beyond the
+   floor. With a registered `decision_rule`, add `--proposal` and
+   `--skill-version`: the verdict (`adopt`, `keep` or `undecidable`) is computed
+   and recorded in the ledger, and `undecidable` is never a reason to adopt.
+   Route use, ceremony and expected-route misses are diagnostics that explain a difference;
    a candidate that skips an expected skill but meets the outcomes has not
    regressed. Required-route scoring belongs to explicit capability requests and
    routing-contract fixtures. Repeat representative cases when model variation
