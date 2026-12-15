@@ -72,6 +72,10 @@ comparisons beside the paired runs.
   Record actual capability use, justified/unnecessary calls, action steps, human
   questions and decisions. A skill-file read is not an invocation. Keep uncertain
   outcomes null and incomplete categories false; explain gaps in `review.md`.
+- Prefer a criterion a machine can decide: give the case a `fixture` (its
+  starting repository) and the criterion a `check` command, and run
+  `evaluate.py check` on the captured runs before judging. Leave to a judge only
+  what no command can decide.
 - Run [evaluate.py](scripts/evaluate.py) `validate` for the suite and `score` for
   the judged observations. Use `--strict` only for a fully judged regression gate.
   Read outcomes and coverage before interpreting any other metric. Mark a run
@@ -82,7 +86,9 @@ comparisons beside the paired runs.
 - Use `compare` when paired baseline/candidate reports cover the same cases and
   comparable starting state, inputs, models and tools. It refuses reports scored
   against different suites. Read its Comparability warnings and the cases that
-  moved before any summary delta.
+  moved before any summary delta. Its paired differences give outcome, then
+  time, then tokens per case; read time and tokens only where outcomes are level.
+  `compare --json` keeps those numbers for a decision.
 - Use `run` only with a real adapter and repository fixtures within the
   authorised experiment scope: it launches an agent. `--attempts K` repeats each
   case. [adapter.py](scripts/adapter.py) is a reference adapter that runs the

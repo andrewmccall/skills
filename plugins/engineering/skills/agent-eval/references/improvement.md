@@ -214,7 +214,9 @@ which to drop.
    model and installed skill versions or snapshots when available. Keep failed
    and non-adherent runs; check from the transcript that each variant actually
    read what it claims to have read.
-6. Use `evaluate.py compare` and decide on its Outcomes table. Route use,
+6. Use `evaluate.py compare` and decide on its Outcomes table and the paired
+   differences per case: outcome first, then time and tokens only on the cases
+   whose outcome is level. Route use,
    ceremony and expected-route misses are diagnostics that explain a difference;
    a candidate that skips an expected skill but meets the outcomes has not
    regressed. Required-route scoring belongs to explicit capability requests and
@@ -232,5 +234,6 @@ third run of every case.
 Rescoring baseline observations proves scoring reproducibility, not improved
 agent behaviour. That requires fresh paired runs. `evaluate.py run` with the
 [reference adapter](scoring.md#reference-adapter) automates the execution and
-capture when a prepared repository fixture is supplied. Nothing here judges
-automatically: every captured run still needs extraction and a judge.
+capture when a prepared repository fixture is supplied, and `evaluate.py check`
+decides the criteria that declare a command. Everything else still needs
+extraction and a judge.

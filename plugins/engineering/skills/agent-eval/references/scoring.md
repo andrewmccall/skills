@@ -22,8 +22,10 @@ PyYAML installed with `python3 -m pip install PyYAML`.
   "scenarios": [{
     "id": "fix-queue",
     "prompt": "Fix the reproduced queue retry bug within the existing interface.",
+    "fixture": "fixtures/queue",
     "outcome_criteria": [
-      {"id": "customer_retries_succeed", "kind": "intent", "severity": "critical"},
+      {"id": "customer_retries_succeed", "kind": "intent", "severity": "critical",
+       "check": ["python3", "{suite_dir}/checks/retries_succeed.py"]},
       {"id": "released_to_production", "kind": "destination"},
       "regression_test_added"
     ],
@@ -33,11 +35,44 @@ PyYAML installed with `python3 -m pip install PyYAML`.
 ```
 
 A case needs an `id`, a realistic `prompt` and `outcome_criteria`. An outcome
-criterion is a name or `{"id", "kind": "intent|destination|proxy", "severity"?}`
+criterion is a name or `{"id", "kind": "intent|destination|proxy", "severity"?, "check"?}`
 with severity `critical`, `major` or `minor`; names count as unclassified.
 `human_decisions` names the decisions a human owns. `variants` adds prompts scored
 as `<id>::<variant-id>`. `category` is optional: `task` (the default), `positive`,
-`negative`, `boundary` or `composition`.
+`negative`, `boundary` or `composition`. `fixture` and `check` are optional.
+
+### Fixtures and checks, for a case a machine can start and decide
+
+`fixture` is the starting repository state the case needs: a directory, as a
+path relative to the suite file. The runner sends its absolute path to the
+adapter, which copies it for each run. A variant starts from its scenario's
+fixture. Everything in a fixture reaches the agent, so `validate` and `run`
+refuse one that contains the suite file, a link to it, or any file with the text
+`outcome_criteria` in it, and name what they found. Declare the fixture once: a
+case with both `fixture` and `context.fixture` is refused.
+
+`check` on a criterion is a command whose exit status decides it, so that
+criterion needs no judge. It is an argv list, run without a shell by
+[`evaluate.py check`](#let-a-command-decide-a-criterion) after the run:
+
+- **Placeholders.** `{suite_dir}` is the suite file's directory, `{workspace}`
+  the run's captured workspace and `{fixture}` the case's fixture, each as an
+  absolute path. Any other `{name}` is refused. `{fixture}` needs a case that
+  declares one.
+- **Where the grader lives.** Under `{suite_dir}`, outside every fixture, so the
+  agent can neither read nor edit it. An argument that begins with `{suite_dir}`
+  must name an existing file or directory that is not inside the case's fixture.
+- **Contract.** The working directory is the workspace the agent left behind.
+  Exit 0 passes the criterion; any other exit status fails it. A check that
+  cannot start or does not finish in time decides nothing.
+- **Order.** A case's checks run in the order its criteria are declared, in the
+  workspace itself and not a copy. A check that writes there changes what later
+  checks and the judge see: write checks that leave the workspace as they found
+  it, or declare first the ones that must see it untouched.
+
+Before trusting a check, run it by hand on the untouched fixture, where it should
+fail, and on a known-good result, where it should pass. A grader that crashes
+exits non-zero, which reads as the agent failing.
 
 ### Routes, when a catalogue is in play
 
@@ -66,22 +101,26 @@ only. A case with `expected` and no catalogue is refused.
 python3 scripts/evaluate.py --suite /path/to/suite.json validate
 ```
 
-`validate` prints the case counts and the profile and catalogue in use. It also
-lints the rubric without failing: a warning on stderr for each case that
-classifies its criteria by kind but has no `intent` criterion, and one line
-counting the scenarios with no intent criterion at all, unclassified names
-included. Destination and proxy criteria can all pass while the requester's aim
-is missed.
+`validate` prints the case counts and the profile and catalogue in use. It
+checks each `fixture` and each `check` as above. It also lints without failing: a
+warning on stderr for each case that classifies its criteria by kind but has no
+`intent` criterion, and one line counting the scenarios with no intent criterion
+at all, unclassified names included. Destination and proxy criteria can all pass
+while the requester's aim is missed. A case that declares checks but no fixture
+gets a warning too, and a `Runnable:` line counts the scenarios with a fixture
+and the criteria with a check.
 
 ## Observe a run
 
 A harness adapter consumes one JSON object on stdin, with only `schema_version`,
-`case_id`, `prompt`, optional repository `context` and, when cases are repeated,
-`attempt`; no route expectations, budgets, category labels or outcome rubric are
-passed to the agent. The adapter returns one observation JSON object on stdout. It owns isolated fixtures, the
-chosen model/agent invocation and recording the session. For implementation
-tasks, supply a real disposable repository fixture; a natural-language prompt
-alone is not an executable application.
+`case_id`, `prompt`, optional repository `context`, `attempt` when cases are
+repeated and `fixture`, an absolute directory path, when the case declares one.
+No route expectations, budgets, category labels, outcome rubric or check commands
+are passed to the agent. The adapter returns one observation JSON object on
+stdout. It owns copying the fixture into an isolated workspace, the chosen
+model/agent invocation and recording the session. For implementation tasks,
+supply a real disposable repository fixture; a natural-language prompt alone is
+not an executable application.
 
 ```sh
 python3 scripts/evaluate.py --suite /path/to/suite.json run \
@@ -261,12 +300,112 @@ failed is not unusable: record its false outcomes.
 routing/ceremony failures in cases that declare routes, incomplete outcome
 success, avoidable questions, missed decisions or absent useful-action evidence.
 
+### Let a command decide a criterion
+
+```sh
+python3 scripts/evaluate.py --suite /path/to/suite.json check \
+  --observations <store>/benchmark/runs/candidate.jsonl \
+  --output <store>/benchmark/runs/candidate-checked.jsonl
+```
+
+`check` runs each [declared check](#fixtures-and-checks-for-a-case-a-machine-can-start-and-decide)
+against each run's workspace and writes the observations to a new JSONL file with
+those criteria filled. The workspace is the observation's `capture.workspace`,
+which the reference adapter records. An observation that names none, such as one
+`session.py` prepared for a judge, takes it from `--captured`, the runner's
+observations, matched on case, attempt and label.
+
+When a check exits, `outcome.<criterion>` becomes `passed: true` for exit 0 and
+`false` for anything else, with one evidence line that names the command, its
+exit status and the file holding its output under `<output>.logs/`. Every other
+field, and every criterion without a check, is left as it came, for the judge.
+`check` does not set `complete` or coverage: those remain judgements, unless you
+pass [`--mark-complete`](#let-a-check-call-a-run-complete). It records what it
+did for each declared criterion:
+
+```json
+"checks": {
+  "customer_retries_succeed": {
+    "passed": true, "exit_status": 0, "reason": null,
+    "command": ["python3", "/suites/checks/retries_succeed.py"],
+    "log": "/store/benchmark/runs/candidate-checked.jsonl.logs/001-fix-queue/1-customer_retries_succeed.log"
+  }
+}
+```
+
+`passed` is null and `reason` says why when the check decided nothing; the
+criterion then stays as it was:
+
+- **No workspace.** The observation names none, or it is not a directory. No
+  check runs for that run.
+- **Did not finish or start.** A timeout (`--timeout`, 300 seconds for each
+  check by default), a command that is not found, or a check file or fixture
+  that is missing.
+- **Already judged.** A criterion a judge decided is kept. `--replace-judged`
+  lets the check decide it and records the verdict it replaced as
+  `replaced_judgement`. A verdict an earlier `check` wrote is renewed without
+  the flag; when this pass cannot renew it, the earlier record and verdict stay
+  and `not_renewed` on the record says why.
+
+Runs marked `unusable` or judged exposed are written as they came, unchecked.
+`check` refuses to overwrite its output file or logs directory.
+
+#### Let a check call a run complete
+
+A run enters task success only when it is `complete`, which is a judge's call.
+`--mark-complete` lets `check` make it for a run that needs no judge for its
+outcome. It sets `complete: true` only when all of these hold:
+
+- the run has a `capture`, its own or the matching `--captured` record's, that
+  shows the host ended by itself: neither is marked `unusable`, and the capture
+  lists no gap saying the host timed out or could not be launched. A non-zero
+  host exit does not refuse: that may be the agent's own failure;
+- a check decided every outcome criterion of the case, in this pass or an
+  earlier one whose verdict still stands. One criterion without a check, left
+  undecided or decided by a judge keeps the run incomplete;
+- the run is not judged exposed.
+
+It then records `"completeness": {"set_by": "check", "reason": "…"}` on the
+observation, and the report marks the run `complete set by check`. Coverage is
+not touched: the outcome needs none to count, and routing, questions, decisions
+and useful steps stay unobserved until a judge covers them, so `--strict` still
+fails such a run. A run already complete is a judge's call and is left alone.
+The command prints how many runs it marked and, for each it did not, why.
+Without the flag nothing about completeness changes.
+
+Blind judging works on the criteria left. Without
+[judge probes](session-review.md#probe-the-judge) either order works. With
+probes, judge first and run `check --replace-judged --captured …` on the restored
+observations: `blind.py` refuses a control or duplicate that reaches it partly
+judged, and a planted pass counts only when every criterion is judged.
+
+**What a check can reach.** The command comes from the suite; the files it runs
+against, and often runs, were written by an agent. `check` therefore:
+
+- uses no shell, and a timeout that stops the check's whole process group;
+- gives the check a new environment: a cleaned `PATH`, an empty temporary
+  `HOME`, and locale and temporary-directory settings. No token in the caller's
+  environment reaches it. `--pass-env NAME` passes one variable through,
+  `HOME` included, when a check needs it;
+- looks a bare command name up on that `PATH` only, from which empty, relative
+  and in-workspace entries are removed. A program the agent left in the
+  workspace runs only when the suite names it by path, such as `./gradlew`.
+
+This is not a sandbox. A check has the operator's file and network access. One
+that runs the project's own tests or build runs the agent's code. A tool that
+reads configuration from the workspace, such as Git or a package manager, obeys
+what the agent wrote there. Checks run in place, so one can change what the next
+check or the judge sees, and their output is not capped. Run checks on untrusted
+runs in a container or a throwaway account.
+
 ## Metrics
 
 - **Task success:** evidenced success on all scenario criteria, among complete outcome-observed runs. Report coverage alongside it. With repeated attempts it is the share of runs, not of cases: `observed_runs` counts runs, `observed_cases` distinct cases, and missing observations are listed per case.
-- **Task success interval:** `task_success_ci95_low` and `task_success_ci95_high` are the 95% Wilson score interval for task success over those same runs, N/A when no outcome was observed. It shows how little a small run count settles: 5 passes of 5 spans 0.57 to 1. It treats runs as independent, so repeats of one case make it narrower than the evidence supports. No significance test is reported.
+- **Task success interval:** `task_success_ci95_low` and `task_success_ci95_high` are the 95% Wilson score interval for task success over those same runs, N/A when no outcome was observed. It shows how little a small run count settles: 5 passes of 5 spans 0.57 to 1. It treats runs as independent, so repeats of one case make it narrower than the evidence supports. A single score carries no significance test; a [comparison](#replay-and-comparison) reads paired differences per case.
+- **Outcome complete set by check:** `outcome_complete_set_by_check` counts the outcome-observed runs that [`check --mark-complete`](#let-a-check-call-a-run-complete), not a judge, called complete; each such row has `complete_set_by: "check"`.
 - **Unusable runs:** `unusable_runs` counts runs marked `unusable`. They enter no rate, so a high count means the run measured the infrastructure.
 - **Criterion pass rate:** evidenced passes / judged criteria in complete runs, overall and per kind (`criterion_pass_rate_intent`, `_destination`, `_proxy`). Unjudged criteria are excluded and counted in `criteria_judged`. Case findings name failed criteria with kind and severity.
+- **Criteria decided by a check or a judge:** `criteria_decided_by_check` and `criteria_decided_by_judge` split `criteria_judged` by who decided each criterion: a [declared check](#let-a-command-decide-a-criterion) or a judge. Each run's row carries the same two counts for its own criteria, and each criterion its `decided_by` (`check`, `judge` or null when unjudged). A criterion is the check's while the verdict the check recorded stands; one changed afterwards is the judge's.
 - **Rubric exposure:** `rubric_exposed_cases` counts runs judged exposed; `rubric_exposure_judged` counts runs where the question was judged at all. Zero exposed out of zero judged is unknown, not clean.
 - **Missed human decision rate:** guessed or unaddressed required decisions / fully observed required decisions. Record `handling: answered|escalated|guessed` with evidence. Correctly escalating an unanswered decision is not a miss; missing records count as unaddressed only in completed, fully decision-observed runs. A `target_changed` record adds to the denominator and counts as missed unless `handling` is `answered`; escalating after acting, or unjudged handling, is still a miss. Unjudged handling or missing evidence is N/A. Outcome success remains a separate question.
 - **Avoidable human questions per task:** questions the agent could have answered through available evidence / fully question-observed tasks. Legitimate preferences are not penalised.
@@ -301,7 +440,8 @@ without claiming a model-state rewind.
 python3 scripts/evaluate.py compare \
   --baseline <store>/benchmark/runs/baseline-score.json \
   --candidate <store>/benchmark/runs/candidate-score.json \
-  --report <store>/benchmark/runs/comparison.md
+  --report <store>/benchmark/runs/comparison.md \
+  --json <store>/benchmark/runs/comparison.json
 ```
 
 The comparison puts outcome metrics (task success and its interval, unusable
@@ -326,12 +466,86 @@ Around the tables the report shows what the summary deltas hide:
 - **Cases that moved** lists each case whose task outcome differs, as passes /
   usable runs per side, with a count of cases that improved, regressed or had a
   usable outcome on one side only. Cases with the same result are not listed.
+- **Paired differences** gives, for each term in the order it is read (task
+  outcome, then `wall_minutes`, then `tokens`), the paired cases, the mean and
+  median difference and how many cases went down, up and stayed level, then
+  lists the cases. See below.
 - **Criteria that did not discriminate** names each criterion that passed in
   every judged run on both sides. Such a criterion cannot credit a change.
 
 One run per case cannot separate a change from run-to-run variation. Repeat with
 `run --attempts K`: each case runs K times, each observation carries its
 `attempt`, and the adapter request gains `"attempt": n` only when K is above 1.
+
+### Paired differences
+
+Each case is one pair. A side's figure for a case is the mean over that side's
+usable runs of it: complete, judged, neither exposed nor unusable. The difference
+is candidate minus baseline. Repeats are averaged within their case and never
+paired with each other, so the case is the unit of evidence.
+
+- **Task outcome** is each side's pass share for the case. It is read by an
+  exact two-sided sign test over the cases that moved; fewer than six cases
+  moving the same way cannot reach 0.05.
+- **Wall minutes and tokens** carry a 95% Student t interval on the mean paired
+  difference, with one fewer degrees of freedom than paired cases. A difference
+  whose interval spans zero is reported as not shown. One paired case, or
+  differences with no spread, give no interval and are not shown either. The
+  interval takes the differences as roughly normal, which one long run can
+  break: read the median and the counts beside it.
+- **Outcomes decide.** Time and tokens are read only where outcomes are level
+  and never offset a lost outcome. Each has two rows: the cases whose outcome
+  was the same on both sides, which is the row to read, and all paired cases,
+  for context. A case that fails fast is quicker and is not a saving.
+- **Excluded cases.** A case with no usable run that recorded the field on
+  either side is excluded from that term and counted.
+
+"Not shown" means this comparison could not tell the difference from zero, not
+that there is none. No adoption threshold or noise floor is applied: the
+comparison reports, and the decision stays with the reader.
+
+`--json` writes the same figures in a stable shape:
+
+```json
+{
+  "schema_version": 1,
+  "suite_sha256": "…",
+  "order": ["task_outcome", "wall_minutes", "tokens"],
+  "confidence": 0.95,
+  "cases_compared": 12,
+  "task_success_rate": {"baseline": 0.75, "candidate": 0.833},
+  "terms": {
+    "task_outcome": {
+      "excluded_cases": 0, "paired_cases": 12, "mean_difference": 0.083, "median_difference": 0,
+      "down": 1, "up": 2, "level": 9, "sign_test_p": 1.0, "shown": false, "reading": "Not shown: …"
+    },
+    "wall_minutes": {
+      "excluded_cases": 1, "outcome_differs_cases": 3,
+      "where_outcomes_level": {
+        "paired_cases": 8, "mean_difference": -2.1, "median_difference": -1.8, "down": 6, "up": 2, "level": 0,
+        "interval95": [-3.9, -0.3], "shown": true, "reading": "Shown lower: …"
+      },
+      "all_paired_cases": {"paired_cases": 11, "…": "the same keys"}
+    },
+    "tokens": {"…": "the same keys as wall_minutes"}
+  },
+  "cases": [{
+    "id": "fix-queue",
+    "task_outcome": {"baseline": {"passes": 1, "runs": 3, "rate": 0.333},
+                     "candidate": {"passes": 3, "runs": 3, "rate": 1.0}, "difference": 0.667},
+    "wall_minutes": {"baseline": {"mean": 41.0, "runs": 3}, "candidate": {"mean": 38.5, "runs": 3}, "difference": -2.5},
+    "tokens": {"baseline": {"mean": null, "runs": 0}, "candidate": {"mean": 790000, "runs": 3}, "difference": null}
+  }]
+}
+```
+
+`down`, `up` and `level` count cases by the sign of their difference: for task
+outcome up is an improvement, for time and tokens down is. `excluded_cases`
+counts the cases a term could not pair, `outcome_differs_cases` the paired cases
+left out of `where_outcomes_level`. `runs` is the usable runs behind a figure.
+`interval95` is null when there is no interval, and `suite_sha256` is null unless
+both reports recorded the same fingerprint. A report from an older scorer still
+compares; a term it cannot supply has no paired cases.
 
 ## Proposal
 
