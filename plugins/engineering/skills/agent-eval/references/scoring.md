@@ -842,6 +842,14 @@ candidate the harness with it, so the baseline report is the without-skill run.
 whose `reason` says why the skill is on trial (for example the cost screen's
 ranking); it needs no lessons, because it proposes no new instruction.
 
+**Rules.** With `"roles": "rule"` the same rule asks whether one rule of a skill
+earns its place: the incumbent is the skill without the rule, the candidate the
+skill with it. `adopt` reads "keep the rule", `keep` reads "delete the rule", and
+`undecidable` deletes nothing. The proposal carries `ablation`, naming the `file`,
+the `selector` and the `sha256` of the removed text; other roles refuse it. The
+ledger listing names the rule on trial. [ablate.py](../scripts/ablate.py) writes
+the copy and the draft; see [ablation](ablation.md).
+
 The ordered three-gate rule, the headroom stop and the default thresholds (8
 paired cases, headroom 0.95, the floor formula) are the owner's choice, inferred
 from published hill-climbing guides. They are not a published standard.

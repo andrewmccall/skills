@@ -95,6 +95,10 @@ tools. It applies [improvement](improvement.md) to a packet:
   valid as an addition.
 - State the failure behaviour, not the failing content: no case prompt, criterion or expected answer goes into
   the skill.
+- Before blaming a missing instruction, look for a copied example: a failure that repeats a pattern the agent
+  read nearby (an existing file, a suppression comment, a legacy workaround) is the example's. Correct or delete
+  it, or ban the pattern with a check that clears every existing violation; outside `skill/` that means `keep`
+  with the example named.
 - Read the ledger first and do not repeat a change already tried and not adopted.
 - Edit `skill/` in place, or, for an agent that cannot edit files, write `out/change.diff` against `skill/`. Write
   `out/proposal.json` in the [proposal format](scoring.md#proposal): every lesson with a cue, the lesson and
@@ -131,7 +135,7 @@ refuses, and writes nothing where the owner would register it, when:
   text, or of a train case's prompt, variant, criterion description or notes. A refusal names the case and the kind
   of text, never the text;
 - a `keep` carries a diff, or a `change` carries none;
-- a `change` has no `decision_rule`, or its rule names another skill, puts a skill on trial, waives the noise
+- a `change` has no `decision_rule`, or its rule names another skill, puts a skill or a rule on trial, waives the noise
   baseline, reorders the gates, changes `min_paired_cases` or `headroom`, or decides on cases other than the
   packet's held-out ones.
 

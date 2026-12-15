@@ -178,6 +178,11 @@ Improve from evidence, not taste:
   checks its one bounded change and writes `proposal.json` and `change.diff`
   without applying or registering anything. Read [proposer](references/proposer.md)
   first; `keep` is a complete result.
+- To test whether one rule of a skill earns its place, use
+  [ablate.py](scripts/ablate.py): it writes the skill without that rule, the
+  diff, its token cost and a draft proposal with `roles: rule`; `adopt` keeps
+  the rule, `keep` deletes it, `undecidable` deletes nothing. Read
+  [ablation](references/ablation.md) first.
 - Keep an instruction change only when a paired retest shows better outcomes;
   otherwise revert it. Objectively broken instructions, dependencies and paths
   can be fixed at once.
