@@ -412,6 +412,12 @@ its own row in the report and counts once in every rate, so a suite without
 repeats scores as it always did. `models` is an optional list of the model names
 the run used; the report prints them and a comparison checks them.
 
+`started_at` (ISO 8601) is when the run began: the adapter records the launch
+time as `capture.started_at`, and `session.py` sets `started_at` from the
+earliest record of the task's own sessions. `captured_at` is when a capture was
+taken. Both are optional, and `compare --proposal` reads them to check that a
+proposal was registered before the run.
+
 `unusable` marks a run that says nothing about the agent because something else
 broke. It is a non-empty reason such as `infra_error`, `timeout` or
 `judge_error`, and absent otherwise. Like an exposed run, an unusable run stays
@@ -628,8 +634,9 @@ paired with each other, so the case is the unit of evidence.
   either side is excluded from that term and counted.
 
 "Not shown" means this comparison could not tell the difference from zero, not
-that there is none. No adoption threshold or noise floor is applied: the
-comparison reports, and the decision stays with the reader.
+that there is none. This section applies no adoption threshold or noise floor:
+those come from a [noise baseline](#noise-floor) and a
+[decision rule](#decision-rule).
 
 `--json` writes the same figures in a stable shape:
 
@@ -674,6 +681,57 @@ left out of `where_outcomes_level`. `runs` is the usable runs behind a figure.
 both reports recorded the same fingerprint. A report from an older scorer still
 compares; a term it cannot supply has no paired cases.
 
+### Noise floor
+
+A difference means something only when it is larger than the difference between
+two runs of the baseline itself. Run the baseline again on the same cases, score
+it against the same suite, and pass it as the noise baseline:
+
+```sh
+python3 scripts/evaluate.py compare \
+  --baseline <runs>/baseline-score.json --candidate <runs>/candidate-score.json \
+  --noise-baseline <runs>/baseline-again-score.json \
+  --report <runs>/comparison.md --json <runs>/comparison.json
+```
+
+`compare` pairs the second run with the baseline exactly as it pairs the
+candidate (an A/A comparison) and derives, per term, a floor:
+
+- **Floor = |mean A/A difference| + the half-width of its 95% Student t
+  interval**, over the A/A paired cases: the largest mean difference two runs
+  of the baseline could plausibly show. It is read on the same population as the
+  candidate's difference: every paired case for task outcome, the cases whose
+  outcome is level for wall minutes and tokens. The t multiplier is large at
+  small n, so the floor is wide where the evidence is thin.
+- **No outcome moved.** When no case's outcome differs between the two baseline
+  runs there is no spread to measure, and a few cases cannot show that outcomes
+  never move. The outcome floor is then computed as if one case had moved by a
+  whole pass, and `allowance` says so. Time and tokens get no such allowance;
+  identical figures give a floor equal to the mean gap.
+- **Too thin.** A floor resting on fewer than 8 paired cases (or the decision
+  rule's `min_paired_cases`) is reported as too thin to use and is not applied.
+- **Same suite, same cases.** A noise baseline scored against another suite or
+  covering other cases is refused, and so is the baseline report itself.
+
+The report gains a **Noise floor** section: each term's candidate difference, its
+floor, the A/A paired cases and runs it rests on, and whether the difference is
+`higher`, `lower` or `within` the floor. `--json` gains `noise_floor`:
+
+```json
+{
+  "schema_version": 1, "suite_sha256": "…", "minimum_paired_cases": 8, "cases_compared": 12,
+  "terms": {
+    "task_outcome": {"paired_cases": 12, "runs": 24, "mean_difference": 0, "half_width": 0.19, "floor": 0.27,
+                     "allowance": "no case moved, so …", "usable": true, "reading": "Floor 0.270: …"},
+    "wall_minutes": {"…": "the same keys"},
+    "tokens": {"…": "the same keys"}
+  }
+}
+```
+
+The floor is a reading aid until a pre-registered rule uses it; on its own it
+decides nothing.
+
 ## Proposal
 
 A review ends in a decision, recorded as `proposal.json` in the run directory:
@@ -712,3 +770,152 @@ retest runs: the `threshold` the candidate must clear, and the action for each
 result, `if_better`, `if_same` and `if_worse`, all four as non-empty text. A
 retest whose three actions are the same text is refused: if every result leads to
 the same action, the retest decides nothing.
+
+### Decision rule
+
+`decision_rule` is the structured form of a retest, optional on a `change` and
+refused on a `keep`. Code evaluates it; `retest` remains prose for the reader.
+
+```json
+"decision_rule": {
+  "skill": "verify-fix",
+  "surface": "body",
+  "held_out": ["fix-queue", "fix-cache", "…"],
+  "roles": "change",
+  "min_paired_cases": 8,
+  "noise_baseline_required": true,
+  "headroom": 0.95,
+  "gates": ["task_outcome", "wall_minutes", "tokens"]
+}
+```
+
+`skill` and `surface` (for example `description`, `body` or `presence`) name what
+the experiment changes, for the ledger. `held_out` lists the case ids the rule
+decides on, or `"all"`. The other keys are optional and default to the values
+shown. `gates` lists distinct terms in the order they are read, `task_outcome`
+first when present.
+
+The rule, read by `compare --proposal`:
+
+1. **Undecidable** comes first. The verdict is `undecidable`, never `adopt`, when
+   a report lacks a suite fingerprint, a held-out case is missing from the
+   reports or has no usable outcome on both sides, the rule requires a noise
+   baseline and none was given, or a term the reading reaches has fewer paired
+   cases than `min_paired_cases` or a floor too thin to use. Reports scored
+   against different suites are refused outright, as always.
+2. **A regressed case keeps the incumbent.** Any compared case, held out or not,
+   whose outcome is lower under the candidate gives `keep`, with gate
+   `regression`, whatever the mean did. Nothing offsets it.
+3. **Task outcome** on the held-out cases adopts when its mean difference is
+   above its floor. When the incumbent's task success on those cases is at or
+   above `headroom`, this gate is skipped: an incumbent near the ceiling cannot
+   show a gain.
+4. **Wall minutes**, read on the held-out cases whose outcome is level, adopts
+   when it falls below minus its floor. Rising above its floor ends the reading
+   with `keep`: no later term can offset a slower run.
+5. **Tokens**, the same way, reached only when wall minutes stayed within its
+   floor.
+6. Anything else is `keep`, with gate `no gate`.
+
+Without a noise baseline, allowed only when `noise_baseline_required` is false, a
+term counts as beyond when the comparison's own test shows it (the sign test for
+task outcome, the t interval for time and tokens), which is stricter at small n.
+
+**External skills.** With `"roles": "external_skill"` the same rule asks whether a
+skill earns its place: the incumbent is the harness without the skill and the
+candidate the harness with it, so the baseline report is the without-skill run.
+`adopt` reads "keep the skill" and `keep` reads "remove the skill"; the
+`verdict` value and every gate are unchanged. Such a proposal is a `change`
+whose `reason` says why the skill is on trial (for example the cost screen's
+ranking); it needs no lessons, because it proposes no new instruction.
+
+The ordered three-gate rule, the headroom stop and the default thresholds (8
+paired cases, headroom 0.95, the floor formula) are the owner's choice, inferred
+from published hill-climbing guides. They are not a published standard.
+
+**Pre-registration is enforced.** Register the proposal before any candidate run;
+registration records the SHA-256 of the proposal file's bytes in the
+[ledger](#experiment-ledger):
+
+```sh
+python3 scripts/evaluate.py register --proposal <run>/proposal.json [--ledger <store>/ledger.jsonl]
+python3 scripts/evaluate.py compare --baseline … --candidate … --noise-baseline … \
+  --proposal <run>/proposal.json [--ledger …] [--skill-version <commit or tree digest>] \
+  --report <run>/comparison.md --json <run>/comparison.json
+```
+
+`compare --proposal` refuses a proposal whose digest is not registered, and one
+registered at or after the earliest time the candidate report records. It reads,
+per candidate run, `started_at` (on the observation or its `capture`), else
+`captured_at`, which follows the run; for a run with neither, the report's
+`scored_at`, which `score` writes and which follows every run. The verdict's
+`preregistration.status` is `verified` when every candidate run recorded its
+start, `partly verified` when some time came from a capture or the scoring, and
+`unverified` when the report records no time at all; `basis` says which times
+were used. Editing the proposal changes its digest: register the new one and run
+the candidate again.
+
+`compare --proposal` prints the verdict, adds a **Decision** section to the
+report, writes it to `--json` as `decision`, and appends it to the ledger:
+
+```json
+{
+  "schema_version": 1,
+  "verdict": "adopt",
+  "action": "adopt the candidate",
+  "gate": "wall_minutes",
+  "reason": "Gate wall minutes adopts: wall minutes fell beyond its floor with outcome not lower.",
+  "undecidable": [],
+  "proposal_sha256": "…", "skill": "verify-fix", "surface": "body",
+  "roles": {"name": "change", "incumbent": "the current version", "candidate": "the changed version"},
+  "rule": {"…": "the decision rule with its defaults filled in"},
+  "preregistration": {"status": "verified", "registered_at": "…", "earliest_candidate_time": "…",
+                      "basis": "start times on 10 of 10 candidate runs", "counts": {"started_at": 10, "…": 0}},
+  "suite_sha256": "…",
+  "cases": {"held_out": "all", "decided_on": ["…"], "missing": [], "without_usable_outcome": []},
+  "headroom": {"threshold": 0.95, "incumbent_task_success": 0.5, "incumbent_runs": 10, "reached": false},
+  "regressed_cases": [],
+  "terms": {"task_outcome": {"difference": 0, "paired_cases": 10, "floor": 0.326, "beyond": "within",
+                             "basis": "noise floor", "evaluable": true, "not_evaluable": null},
+            "wall_minutes": {"…": "the same keys"}, "tokens": {"…": "the same keys"}},
+  "gates": [{"gate": "task_outcome", "result": "not met", "why": "task outcome is within its floor"},
+            {"gate": "wall_minutes", "result": "adopt", "why": "wall minutes fell beyond its floor with outcome not lower"}],
+  "noise_floor": {"…": "the floor on the decided cases, as above"},
+  "hosts": {"baseline": ["codex 0.177.1"], "candidate": ["codex 0.177.1"]},
+  "models": {"baseline": [], "candidate": []}
+}
+```
+
+`verdict` is `adopt`, `keep` or `undecidable`; `action` is its reading under the
+roles, or `no decision`. `gate` is the term that decided, `regression`, `no gate`,
+or the term that could not be read. `gates` lists each gate reached with its
+`result`: `adopt`, `not met`, `skipped` or `not evaluable`. Hosts and models are
+those the reports' runs record (`capture.host` and `host_version`, `models`).
+
+## Experiment ledger
+
+An append-only JSON Lines file of what was tried and what was decided. The path
+is `--ledger`, else `ledger.jsonl` in the profile's store
+(`~/.agent/agent-eval/` without one). Each line is one entry with
+`schema_version` 1 and a `type`:
+
+- **`registration`**, written by `register`: `recorded_at`, `proposal_sha256`,
+  the `proposal` path, `skill`, `surface`, `roles` and the full
+  `decision_rule`. A digest registers once.
+- **`verdict`**, written by `compare --proposal`: `recorded_at`, the free
+  `skill_version` from `--skill-version` (null when not given), `reports` with
+  the path and SHA-256 of the baseline, candidate and noise baseline, and every
+  key of the verdict above.
+
+Lines are only appended. A ledger that is not entirely such entries (a line that
+is not JSON, an unknown type, a missing key, an unterminated last line, or a
+verdict for a proposal not registered above it) is refused for reading and
+appending alike, and never repaired.
+
+```sh
+python3 scripts/evaluate.py ledger [--ledger <store>/ledger.jsonl]
+```
+
+lists, per skill, each registered proposal with its surface, roles and the
+verdicts recorded against it, so the owner can see what was tried, adopted, kept
+and removed.

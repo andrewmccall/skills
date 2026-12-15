@@ -238,9 +238,11 @@ Four formats are explicit:
     read-only tool, and the skipped system prompt, injected instruction, usage and
     shutdown records. The event log and the JSON output gave the same public events;
     only the event log carried `session.usage_record` and `session.shutdown`.
-  - **Schema only, not observed.** `skill.invoked`, kept as name, path and trigger
-    and never its content: expect a skill application to appear as one.
-    `subagent.started`, `subagent.completed` and `subagent.failed`, kept as tool
+  - **Observed with a stand-in model only.** `skill.invoked`, kept as name, path
+    and trigger and never its content, after a `skill` tool request: a skill
+    application appears as one. `skill.context_delivered_ref` is skipped as
+    bookkeeping.
+  - **Schema only, not observed.** `subagent.started`, `subagent.completed` and `subagent.failed`, kept as tool
     call id and agent name. Sub-agent records, marked `sidechain` from their
     `agentId`. `session.error` and `abort`. User messages with a `source`: one from
     `skill-…` is a hidden skill injection and is dropped, others keep the source.

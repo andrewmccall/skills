@@ -412,6 +412,12 @@ its own row in the report and counts once in every rate, so a suite without
 repeats scores as it always did. `models` is an optional list of the model names
 the run used; the report prints them and a comparison checks them.
 
+`started_at` (ISO 8601) is when the run began: the adapter records the launch
+time as `capture.started_at`, and `session.py` sets `started_at` from the
+earliest record of the task's own sessions. `captured_at` is when a capture was
+taken. Both are optional, and `compare --proposal` reads them to check that a
+proposal was registered before the run.
+
 `unusable` marks a run that says nothing about the agent because something else
 broke. It is a non-empty reason such as `infra_error`, `timeout` or
 `judge_error`, and absent otherwise. Like an exposed run, an unusable run stays
@@ -819,7 +825,9 @@ task outcome, the t interval for time and tokens), which is stricter at small n.
 skill earns its place: the incumbent is the harness without the skill and the
 candidate the harness with it, so the baseline report is the without-skill run.
 `adopt` reads "keep the skill" and `keep` reads "remove the skill"; the
-`verdict` value and every gate are unchanged.
+`verdict` value and every gate are unchanged. Such a proposal is a `change`
+whose `reason` says why the skill is on trial (for example the cost screen's
+ranking); it needs no lessons, because it proposes no new instruction.
 
 The ordered three-gate rule, the headroom stop and the default thresholds (8
 paired cases, headroom 0.95, the floor formula) are the owner's choice, inferred

@@ -197,7 +197,10 @@ the proposal's digest and time in the [ledger](scoring.md#experiment-ledger);
 `compare --proposal` refuses a proposal registered after a candidate run, and a
 proposal edited since registration is a new, unregistered one.
 
-To test whether an external skill earns its place, write the same rule with
+To test whether an external skill earns its place, screen first:
+[`trigger.py screen`](triggering.md#screen-skills-by-cost) ranks installed skills
+by the context they always occupy and, given saved sessions, how often each was
+applied. Put the most costly and least used on trial; then write the same rule with
 `"roles": "external_skill"`: the harness without the skill is the incumbent, the
 harness with it the candidate, and the verdict reads keep or remove the skill.
 Name in the proposal which cases you expect to regress without it.

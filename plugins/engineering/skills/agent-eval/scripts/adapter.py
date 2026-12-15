@@ -18,6 +18,7 @@ Arguments after `--` go to the host CLI unchanged: permissions, sandbox and mode
 are the operator's choice, never defaults here.
 """
 import argparse
+import datetime
 import hashlib
 import json
 import os
@@ -308,6 +309,8 @@ def run(request, host, artifacts, fixture=None, binary=None, extra=(), timeout=N
         started_from = tree_digest(running)
         version = host_version(command[0], target, timeout, env)  # asked outside the workspace, which must start untouched
         started = time.monotonic()
+        # When the agent was launched: a proposal registered after this did not precede the run.
+        started_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
         result = unusable = None
         try:
             # No standard input: Codex would append whatever it could read there to the prompt.
@@ -374,7 +377,7 @@ def run(request, host, artifacts, fixture=None, binary=None, extra=(), timeout=N
                    'cost': {'wall_minutes': round(minutes, 3), **({'tokens': usage['tokens']} if usage['tokens'] is not None else {})},
                    # `workspace` is where the files are now; the session's own paths name `ran_in`.
                    'capture': {'host': host, 'host_version': version, 'workspace': str(workspace.resolve()),
-                               'ran_in': str(running), 'fixture_sha256': started_from,
+                               'ran_in': str(running), 'fixture_sha256': started_from, 'started_at': started_at,
                                'home': {'mode': 'clean', 'path': str(kept_home.resolve()), 'ran_as': str(home), 'variable': spec['variable'],
                                         'config': str((kept_home / spec['config']).resolve())} if home else {'mode': 'kept'},
                                'skills': installed, 'credential_files': [file.name for file in credential_files],

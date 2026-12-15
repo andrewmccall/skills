@@ -92,7 +92,12 @@ comparisons beside the paired runs.
 - Use `run` only with a real adapter and repository fixtures within the
   authorised experiment scope: it launches an agent. `--attempts K` repeats each
   case. [adapter.py](scripts/adapter.py) is a reference adapter that runs the
-  agent in a workspace whose path does not reveal a measurement.
+  agent in a workspace whose path does not reveal a measurement and a clean home;
+  `--skill` installs a skill there, and a run without it is the no-skill arm.
+- To evaluate one skill, use [trigger.py](scripts/trigger.py): `probe` measures
+  whether its description loads it on the prompts it is for and not on near
+  misses; `screen` ranks skills by the context they always occupy. Read
+  [triggering](references/triggering.md) first.
 
 ## Keep the measurement honest
 
@@ -147,7 +152,11 @@ Improve from evidence, not taste:
   `keep` with a reason, or `change` whose every lesson has a cue (when it
   applies), the lesson and evidence pointers. A lesson without all three is not
   ready. Before a retest, write into the proposal what would count as better
-  and the action each result leads to.
+  and the action each result leads to: a `decision_rule` that `compare
+  --proposal` evaluates in order (outcome, then wall time, then tokens, each
+  beyond the noise floor from a second run of the incumbent, else keep).
+  `evaluate.py register` records it in the experiment ledger before any
+  candidate runs; `evaluate.py ledger` lists what was tried and decided.
 - Keep an instruction change only when a paired retest shows better outcomes;
   otherwise revert it. Objectively broken instructions, dependencies and paths
   can be fixed at once.

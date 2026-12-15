@@ -424,6 +424,15 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual([entry['type'] for entry in evaluate.read_ledger(self.ledger)], ['registration', 'verdict'])
         self.assertEqual(evaluate.read_ledger(Path(self.temp.name) / 'absent.jsonl'), [])
 
+    def test_an_external_skill_trial_needs_no_lesson_but_a_change_does(self):
+        trial = {'schema_version': 1, 'decision': 'change', 'reason': 'Screened: large always-on cost, rarely applied',
+                 'decision_rule': {'roles': 'external_skill', 'skill': 'third-party-review', 'surface': 'presence', 'held_out': 'all'}}
+        self.assertEqual(evaluate.validate_proposal(trial), 0)
+        with self.assertRaisesRegex(ValueError, 'at least one'):
+            evaluate.validate_proposal({**trial, 'decision_rule': {**trial['decision_rule'], 'roles': 'change'}})
+        with self.assertRaisesRegex(ValueError, 'at least one'):
+            evaluate.validate_proposal({k: v for k, v in trial.items() if k != 'decision_rule'})
+
     def test_the_listing_groups_experiments_by_skill_with_their_verdicts(self):
         entries = [{'type': 'registration', 'recorded_at': 'T1', 'proposal_sha256': 'a' * 64, 'skill': 'verify-fix', 'surface': 'body',
                     'roles': 'change'},

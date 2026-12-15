@@ -1377,8 +1377,11 @@ def validate_proposal(value):
             or not isinstance(value.get('reason'), str) or not value['reason'].strip():
         raise ValueError("A proposal has schema_version 1, decision 'keep' or 'change', and a reason")
     lessons = value.get('lessons', [])
-    if not isinstance(lessons, list) or bool(lessons) != (value['decision'] == 'change'):
-        raise ValueError("'keep' carries no lessons; 'change' carries at least one")
+    rule = value.get('decision_rule')
+    # Testing whether an external skill earns its place changes nothing yet, so it has no lesson to state.
+    trial = isinstance(rule, dict) and rule.get('roles') == 'external_skill'
+    if not isinstance(lessons, list) or (bool(lessons) if value['decision'] == 'keep' else not (lessons or trial)):
+        raise ValueError("'keep' carries no lessons; 'change' carries at least one, unless it tests an external skill")
     for lesson in lessons:
         evidence = lesson.get('evidence') if isinstance(lesson, dict) else None
         if evidence is None or any(not isinstance(lesson.get(key), str) or not lesson[key].strip() for key in ('cue', 'lesson')) \

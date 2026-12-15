@@ -1,6 +1,7 @@
 """The reference adapter against stub host CLIs. No live agent runs here."""
 import hashlib
 import importlib.util
+import datetime
 import json
 import os
 import stat
@@ -71,7 +72,10 @@ class AdapterTests(unittest.TestCase):
         events = [{'type': 'thread.started', 'thread_id': 't1'},
                   {'type': 'item.completed', 'item': {'id': 'm', 'type': 'agent_message', 'text': 'Fixed.'}}]
         binary = self.stub(f'pathlib.Path("src/queue.py").write_text("retries = 3\\n")\nprint({json.dumps(chr(10).join(map(json.dumps, events)))})\n')
+        before = datetime.datetime.now(datetime.timezone.utc)
         observation = self.run_case('codex', 'run', self.fixture, binary, ['--sandbox', 'workspace-write'])
+        started = datetime.datetime.fromisoformat(observation['capture']['started_at'])
+        self.assertTrue(before <= started <= datetime.datetime.now(datetime.timezone.utc), 'the launch time, in UTC')
         target = self.root / 'run' / adapter.case_directory('fix/queue')
         self.assertNotIn('queue', target.name)
         called = json.loads((target / 'workspace/called.json').read_text())

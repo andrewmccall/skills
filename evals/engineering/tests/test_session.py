@@ -352,7 +352,7 @@ class SessionTests(unittest.TestCase):
                                                'reasoning_output_tokens': 15, 'total_tokens': 9750, 'requests': 3,
                                                'basis': 'usage on assistant records, one per message id'})
             self.assertEqual(source['reported'], {'usd': 0.5, 'api_seconds': 12.0, 'total_tokens': 9750, 'models': ['model-x']})
-            self.assertEqual(source['timing'], {'working_seconds': 41.0, 'spans': 2, 'elapsed_seconds': 700.0},
+            self.assertEqual(source['timing'], {'working_seconds': 41.0, 'spans': 2, 'elapsed_seconds': 700.0, 'first_record_at': '2026-12-01T00:00:00+00:00'},
                              'prompt to last agent record, twice: the ten minutes between are the human, and a queued prompt opens no span')
             self.assertNotIn('child', source)
             side = session.extract(child, 'claude')
@@ -363,6 +363,7 @@ class SessionTests(unittest.TestCase):
             self.assertEqual(observation['cost'], {'wall_minutes': 0.683}, 'a part of the task is not its token count')
             packet, observation = session.prepare([path, child], 'claude', self.CASE, 'run')
             self.assertEqual(observation['cost'], {'tokens': 13000, 'wall_minutes': 0.683}, 'the child adds tokens; its time overlaps the parent')
+            self.assertEqual(observation['started_at'], '2026-12-01T00:00:00+00:00', 'the work began at the earliest record of the task itself')
             self.assertEqual(packet['usage']['detail'], {'input_tokens': 12840, 'cached_input_tokens': 12000, 'cache_write_input_tokens': 800,
                                                          'output_tokens': 160, 'reasoning_output_tokens': 20, 'total_tokens': 13000})
             self.assertEqual(packet['usage']['reported'], [{'source': str(path.resolve()), **source['reported']}])
@@ -428,7 +429,7 @@ class SessionTests(unittest.TestCase):
                                                'basis': 'session.usage_record records, one per model call'})
             self.assertEqual(source['reported'], {'ai_credits': 1.5, 'premium_requests': 2, 'api_seconds': 7.0, 'ai_credits_status': 'unavailable',
                                                   'total_tokens': 2480, 'agents': ['explore', 'main']})
-            self.assertEqual(source['timing'], {'working_seconds': 7.0, 'spans': 2, 'elapsed_seconds': 305.0})
+            self.assertEqual(source['timing'], {'working_seconds': 7.0, 'spans': 2, 'elapsed_seconds': 305.0, 'first_record_at': '2026-12-01T00:00:00+00:00'})
             _, observation = session.prepare([path], 'copilot', self.CASE, 'run')
             self.assertEqual(observation['cost'], {'tokens': 2480, 'wall_minutes': 0.117})
             printed = Path(temp) / 'stdout.jsonl'  # what `copilot -p --output-format json` prints: no usage records
@@ -474,7 +475,7 @@ class SessionTests(unittest.TestCase):
                                                'reasoning_output_tokens': 32, 'total_tokens': 2480, 'requests': 2,
                                                'basis': 'token_usage_record records, one per model response'})
             self.assertEqual(source['reported'], {'total_tokens': 2480, 'turn_seconds': 18.0})
-            self.assertEqual(source['timing'], {'working_seconds': 18.0, 'spans': 2, 'elapsed_seconds': 609.0},
+            self.assertEqual(source['timing'], {'working_seconds': 18.0, 'spans': 2, 'elapsed_seconds': 609.0, 'first_record_at': '2026-12-01T00:00:00+00:00'},
                              'records written with a prompt, or while nothing ran, are not the agent working')
             self.assertNotIn('child', source)
             older = session.extract(self.rollout_usage_fixture(Path(temp) / 'older.jsonl', records=False), 'rollout')

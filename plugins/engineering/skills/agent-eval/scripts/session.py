@@ -246,7 +246,8 @@ class Meter:
                              running_total=True, **({'thread': self.thread} if self.thread else {}))
         timing = None
         if self.first is not None and self.spans:
-            timing = {'working_seconds': round(self.working, 3), 'spans': self.spans, 'elapsed_seconds': round(self.last - self.first, 3)}
+            timing = {'working_seconds': round(self.working, 3), 'spans': self.spans, 'elapsed_seconds': round(self.last - self.first, 3),
+                      'first_record_at': datetime.datetime.fromtimestamp(self.first, datetime.timezone.utc).isoformat()}
         child = self.child or (self.format == 'claude' and self.side > 0 and self.main == 0)
         return {'usage': usage, 'reported': self.reported or None, 'timing': timing, **({'child': True} if child else {})}
 
@@ -319,6 +320,7 @@ COPILOT_METADATA = {
     'assistant.reasoning', 'assistant.turn_end', 'assistant.turn_start', 'instruction.update', 'result',
     'session.context_changed', 'session.shutdown', 'session.tool_baseline', 'session.usage_checkpoint',
     'session.usage_record', 'system.message',
+    'skill.context_delivered_ref',  # observed with 1.0.125: a pointer to delivered skill text, never its content
 }
 COPILOT_MODELS = {'session.start', 'session.resume', 'session.model_change', 'assistant.message'}
 
@@ -690,6 +692,9 @@ def prepare(paths, format, case, label, todos=(), history=None, suite_path=None)
                    'complete': False,
                    'coverage': {k: False for k in ['invocations', 'actions', 'questions', 'decisions']},
                    'invocations': [], 'actions': [], 'questions': [], 'decisions': [], 'cost': cost,
+                   # The earliest record of the task's own sessions: when the work began, which a registered proposal must precede.
+                   **({'started_at': min(firsts)} if (firsts := [s['timing']['first_record_at'] for s in sources
+                                                                if not s.get('child') and s.get('timing')]) else {}),
                    'outcome': {criterion(c)['id']: {'passed': None, 'evidence': []} for c in case['outcome_criteria']}}
     return packet, observation
 

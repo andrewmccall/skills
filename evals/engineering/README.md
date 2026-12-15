@@ -128,7 +128,11 @@ repeated attempts, unusable runs, the task success interval, the suite
 fingerprint and what a comparison reports. `test_paired_comparison.py` covers the
 per-case paired differences in outcome, time and tokens, and
 `test_declared_checks.py` the fixtures, declared checks and the `check` command,
-including the environment a check runs in. `validate` now also prints a
+including the environment a check runs in. `test_decision_rule.py` covers the
+noise floor, the ordered decision rule (including the reversed roles that decide
+an external skill), pre-registration and the experiment ledger.
+`test_trigger.py` covers the trigger probe and the skill cost screen against
+stand-in hosts. `validate` now also prints a
 `Runnable:` line counting the cases that declare a fixture and the criteria that
 declare a check; on the frozen suites both are zero. `test_adapter.py` drives the reference
 adapter against stand-in host CLIs. None makes a model call.

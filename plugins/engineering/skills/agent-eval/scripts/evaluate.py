@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Score recorded agent observations, run blind adapters, run declared checks, compare reports.
+"""Score recorded agent observations, run blind adapters, run declared checks, compare reports, and evaluate a
+pre-registered decision rule against a noise floor, recording proposals and verdicts in an experiment ledger.
 
 A profile supplies what one bundle or project adds: its capability catalogue,
 artifact store, default suite and review guide. Nothing here names a bundle.
 """
 import argparse
 import copy
+import datetime
 import hashlib
 import json
 import math
@@ -37,6 +39,23 @@ RUBRIC_MARK = b'outcome_criteria'
 # Environment a check inherits besides PATH and HOME, which are rebuilt. Nothing else passes unless named.
 CHECK_ENVIRONMENT = ('LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TMPDIR', 'TEMP', 'TMP', 'SYSTEMROOT', 'PATHEXT')
 RETEST = ('threshold', 'if_better', 'if_same', 'if_worse')
+# The terms a decision rule's gates read, in the owner's order: correctness, then speed, then tokens.
+GATES = ('task_outcome', *PAIRED_COST)
+# A decision rule names what it changes and where it is judged; the rest defaults to the owner's choices, which are
+# an inference from published hill-climbing guides, not a published standard.
+RULE_REQUIRED = ('skill', 'surface', 'held_out')
+RULE_DEFAULTS = {'roles': 'change', 'min_paired_cases': 8, 'noise_baseline_required': True, 'headroom': 0.95, 'gates': list(GATES)}
+# The same rule read two ways. For an external skill the skill must earn its place against the harness without it.
+ROLES = {'change': {'incumbent': 'the current version', 'candidate': 'the changed version',
+                    'adopt': 'adopt the candidate', 'keep': 'keep the current version'},
+         'external_skill': {'incumbent': 'the harness without the skill', 'candidate': 'the harness with the skill',
+                            'adopt': 'keep the skill', 'keep': 'remove the skill'}}
+# Fewer paired cases than this and an A/A comparison says too little about noise to be used as a floor.
+FLOOR_MIN_CASES = 8
+LEDGER_NAME = 'ledger.jsonl'
+LEDGER_KEYS = {'registration': {'schema_version', 'type', 'recorded_at', 'proposal_sha256', 'skill', 'surface', 'decision_rule'},
+               'verdict': {'schema_version', 'type', 'recorded_at', 'proposal_sha256', 'skill', 'surface', 'verdict', 'gate'}}
+SHA256 = re.compile(r'[0-9a-f]{64}')
 # What the runner records when its own adapter call, not the agent, is why a run cannot be judged.
 RUNNER_FAILURES = {'TimeoutExpired': 'timeout', 'CalledProcessError': 'adapter_error', 'JSONDecodeError': 'adapter_output'}
 
@@ -97,6 +116,21 @@ def load_profile(value=None, project=None):
             if key != 'store' and not profile[key].is_file():
                 raise ValueError(f'{path}: {key} not found: {profile[key]}')
     return profile
+
+
+def instant(value, where):
+    """An ISO 8601 time as an aware UTC datetime; a time without a zone is taken as UTC."""
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f'{where} must be an ISO 8601 time')
+    try:
+        at = datetime.datetime.fromisoformat(value.strip().replace('Z', '+00:00'))
+    except ValueError:
+        raise ValueError(f'{where} must be an ISO 8601 time, not {value!r}') from None
+    return (at if at.tzinfo else at.replace(tzinfo=datetime.timezone.utc)).astimezone(datetime.timezone.utc)
+
+
+def utc_now():
+    return datetime.datetime.now(datetime.timezone.utc)
 
 
 def number(value):
@@ -448,6 +482,12 @@ def score(suite, routes, observations):
         outcome_values = [c['passed'] for c in criteria]
         outcome = False if False in outcome_values else (True if all(v is True for v in outcome_values) else None)
         run_cost = obs.get('cost', {})
+        # When the run started or was captured, and on which host, where the observation records them.
+        capture = obs['capture'] if isinstance(obs.get('capture'), dict) else {}
+        times = {key: None if obs.get(key, capture.get(key)) is None else
+                 instant(obs.get(key, capture.get(key)), f'{case_id}: {key}').isoformat() for key in ('started_at', 'captured_at')}
+        host = {'name': capture['host'], 'version': capture.get('host_version') if isinstance(capture.get('host_version'), str) else None} \
+            if isinstance(capture.get('host'), str) and capture['host'] else None
         if not isinstance(run_cost, dict) or not set(run_cost) <= set(COST_FIELDS) or not all(map(number, run_cost.values())):
             raise ValueError('Cost takes non-negative numbers for ' + ', '.join(COST_FIELDS))
         questions = obs.get('questions', [])
@@ -504,7 +544,7 @@ def score(suite, routes, observations):
                      'outcome': outcome, 'criteria': criteria,
                      'criteria_decided_by_check': sum(c['decided_by'] == 'check' for c in criteria),
                      'criteria_decided_by_judge': sum(c['decided_by'] == 'judge' for c in criteria),
-                     'run_cost': run_cost,
+                     'run_cost': run_cost, 'host': host, **times,
                      'avoidable_questions': avoidable, 'missed_decisions': missed,
                      'unanswered_target_changes': unanswered_targets,
                      'decision_count': len(owed), 'first_useful_step': steps})
@@ -869,7 +909,7 @@ def comparison(before, after):
             'terms': terms, 'cases': cases}
 
 
-def paired_differences(data):
+def paired_differences(data, floored=False):
     """The comparison's paired section: the three terms in order, then the cases that have something to show."""
     def row(term, which, found):
         interval = found.get('interval95')
@@ -902,7 +942,7 @@ def paired_differences(data):
              'differences, with one fewer degrees of freedom than paired cases; it takes the differences as roughly normal, '
              'which one long run can break, so read the median and the counts beside it. A difference whose interval spans '
              'zero is not shown: this comparison could not tell it from zero, which is not evidence that there is none. '
-             'No adoption threshold or noise floor is applied.', '']
+             + ('The noise floor follows in its own section.' if floored else 'No adoption threshold or noise floor is applied.'), '']
     if not listed:
         return lines + ['No case has an outcome difference or a recorded time or token figure to list.']
     hidden = len(data['cases']) - len(listed)
@@ -918,9 +958,11 @@ def paired_differences(data):
     return lines
 
 
-def compare(before, after):
-    """Outcomes decide an ablation; route use and ceremony are diagnostics beside them."""
+def compare(before, after, noise=None, verdict=None, minimum=FLOOR_MIN_CASES):
+    """Outcomes decide an ablation; route use and ceremony are diagnostics beside them. A second run of the baseline
+    adds each term's noise floor; a verdict from `decide` adds what the pre-registered rule decided."""
     data = comparison(before, after)
+    floor = noise_floor(before, noise, minimum) if noise is not None else None
     # A report from an older scorer lacks newer metrics; show them as N/A rather than dropping them.
     keys = [k for k in dict.fromkeys([*before['summary'], *after['summary']]) if k != 'missing_observations']
     outcome = [k for k in keys if k.startswith(OUTCOME_PREFIXES)]
@@ -943,12 +985,390 @@ def compare(before, after):
              '', '## Cases that moved', '',
              'Task outcome per case as passes / usable runs: complete, judged, neither exposed nor unusable. '
              'Cases with the same result on both sides are not listed.', '', *moved_cases(before, after),
-             '', '## Paired differences', '', *paired_differences(data),
+             '', '## Paired differences', '', *paired_differences(data, floor is not None),
+             *(['', '## Noise floor', '', *floor_section(data, floor)] if floor else []),
+             *(['', '## Decision', '', *decision_section(verdict)] if verdict else []),
              '', '## Criteria that did not discriminate', '', *flat_criteria(before, after),
              '', '## Route use and ceremony (diagnostic)', '',
              'Explain outcome differences with these; a candidate that misses an expected route but meets the outcomes has not regressed.',
              '', *header, *rows([k for k in keys if k not in outcome])]
     return '\n'.join(lines) + '\n'
+
+
+def restrict(report, ids):
+    """The report with only these cases' runs."""
+    ids = set(ids)
+    return {**report, 'cases': [row for row in report['cases'] if row['id'] in ids]}
+
+
+def term_values(data, term):
+    """The paired cases a term is read on: every case with a usable outcome on both sides for task outcome; for time
+    and tokens, those whose outcome is level and that recorded the field on both sides."""
+    if term == 'task_outcome':
+        return [case for case in data['cases'] if case[term]['difference'] is not None]
+    return [case for case in data['cases'] if case[term]['difference'] is not None and case['task_outcome']['difference'] == 0]
+
+
+def noise_floor(baseline, repeat, minimum=FLOOR_MIN_CASES):
+    """Per term, how far two scored runs of the same version differ, paired per case as `comparison` pairs them.
+
+    The floor is the absolute mean A/A difference plus the half-width of its 95% Student t interval: the largest
+    mean difference two runs of the incumbent could plausibly show. Fewer than `minimum` paired cases is too thin.
+    When no case's outcome moved, there is no spread to measure; the outcome floor is then computed as if one case
+    had moved by a whole pass, since a few cases cannot show that outcomes never move.
+    """
+    data = comparison(baseline, repeat)
+    terms = {}
+    for term in GATES:
+        paired = term_values(data, term)
+        differences = [case[term]['difference'] for case in paired]
+        entry = {'paired_cases': len(differences),
+                 'runs': sum(case[term][side]['runs'] for case in paired for side in ('baseline', 'candidate')),
+                 'mean_difference': statistics.mean(differences) if differences else None,
+                 'half_width': None, 'floor': None, 'allowance': None, 'usable': False}
+        if len(differences) < max(minimum, 2):
+            entry['reading'] = f'Too thin to use: {len(differences)} paired cases, fewer than the {max(minimum, 2)} a floor needs.'
+        else:
+            values = differences
+            if term == 'task_outcome' and not any(differences):
+                values = [1] + [0] * (len(differences) - 1)
+                entry['allowance'] = 'no case moved, so the floor is computed as if one case had moved by a whole pass'
+            entry['half_width'] = t975(len(values) - 1) * statistics.stdev(values) / math.sqrt(len(values))
+            entry['floor'] = abs(statistics.mean(values)) + entry['half_width']
+            entry['usable'] = True
+            entry['reading'] = (f"Floor {plain(entry['floor'])}: the absolute mean A/A difference plus its 95% half-width, over "
+                                f"{len(differences)} paired cases and {entry['runs']} runs" + (f"; {entry['allowance']}" if entry['allowance'] else '') + '.')
+        terms[term] = entry
+    return {'schema_version': 1, 'suite_sha256': data['suite_sha256'], 'minimum_paired_cases': max(minimum, 2),
+            'cases_compared': data['cases_compared'], 'terms': terms}
+
+
+def against_floor(data, floor=None):
+    """Each term's candidate difference beside its floor and which way, if any, it clears it: higher, lower or within.
+
+    Without a floor the comparison's own test stands in: a difference it shows counts, one it does not is within.
+    """
+    found = {}
+    for term in GATES:
+        differences = [case[term]['difference'] for case in term_values(data, term)]
+        difference = statistics.mean(differences) if differences else None
+        limit = (floor['terms'][term]['floor'] if floor['terms'][term]['usable'] else None) if floor else None
+        if difference is None:
+            beyond = None
+        elif floor:
+            beyond = None if limit is None else 'higher' if difference > limit else 'lower' if difference < -limit else 'within'
+        else:
+            reading = data['terms'][term] if term == 'task_outcome' else data['terms'][term]['where_outcomes_level']
+            beyond = 'within' if not reading['shown'] else 'higher' if difference > 0 else 'lower'
+        found[term] = {'difference': difference, 'paired_cases': len(differences), 'floor': limit, 'beyond': beyond,
+                       'basis': 'noise floor' if floor else "the comparison's own test"}
+    return found
+
+
+def validate_rule(rule):
+    """A decision rule that code evaluates, with the owner's defaults filled in."""
+    keys = (*RULE_REQUIRED, *RULE_DEFAULTS)
+    if not isinstance(rule, dict) or not set(RULE_REQUIRED) <= set(rule) or not set(rule) <= set(keys):
+        raise ValueError('A decision_rule names the skill and surface under change and the held_out cases, and may set '
+                         + ', '.join(RULE_DEFAULTS))
+    full = {**copy.deepcopy(RULE_DEFAULTS), **copy.deepcopy(rule)}
+    if any(not isinstance(full[key], str) or not full[key].strip() for key in ('skill', 'surface')):
+        raise ValueError('A decision rule names its skill and surface as non-empty text')
+    if full['roles'] not in ROLES:
+        raise ValueError('A decision rule\'s roles are ' + ' or '.join(ROLES))
+    held = full['held_out']
+    if held != 'all' and (not isinstance(held, list) or not held or len(set(held)) != len(held)
+                          or any(not isinstance(case, str) or not case.strip() for case in held)):
+        raise ValueError("held_out is 'all' or a non-empty list of distinct case ids")
+    if not isinstance(full['min_paired_cases'], int) or isinstance(full['min_paired_cases'], bool) or full['min_paired_cases'] < 2:
+        raise ValueError('min_paired_cases is a whole number of at least 2')
+    if not isinstance(full['noise_baseline_required'], bool):
+        raise ValueError('noise_baseline_required is true or false')
+    if not number(full['headroom']) or not 0 < full['headroom'] <= 1:
+        raise ValueError('headroom is a task success rate above 0 and at most 1')
+    gates = full['gates']
+    if not isinstance(gates, list) or not gates or len(set(gates)) != len(gates) or not set(gates) <= set(GATES) \
+            or ('task_outcome' in gates and gates[0] != 'task_outcome'):
+        raise ValueError('gates lists distinct terms from ' + ', '.join(GATES) + ', task_outcome first when present')
+    return full
+
+
+def recorded(report):
+    """The hosts and models a report's runs record."""
+    hosts = {' '.join(filter(None, [row['host'].get('name'), row['host'].get('version')]))
+             for row in report['cases'] if isinstance(row.get('host'), dict)}
+    return sorted(hosts), sorted({model for row in report['cases'] for model in row.get('models') or []})
+
+
+def decide(rule, baseline, candidate, noise=None, preregistration=None, proposal_sha256=None):
+    """Evaluate a pre-registered decision rule: adopt, keep, or undecidable when the evidence cannot settle it.
+
+    Gates are read in the rule's order. A case whose outcome regressed blocks adoption whatever else moved. The
+    outcome gate adopts on a rise beyond its floor, unless the incumbent is at the headroom level on the decided
+    cases. A time or token gate adopts on a fall beyond its floor, read on the cases whose outcome is level, when every
+    earlier cost term stayed within its floor; one that rose beyond its floor ends the reading with keep. A gate that
+    cannot be read for want of paired cases or a usable floor leaves the rule undecidable.
+    """
+    rule = validate_rule(rule)
+    roles = ROLES[rule['roles']]
+    full = comparison(baseline, candidate)  # refuses reports scored against different suites or covering different cases
+    compared = [case['id'] for case in full['cases']]
+    problems = []
+    reports = [baseline, candidate, *([noise] if noise is not None else [])]
+    if not all(report.get('suite_sha256') for report in reports):
+        problems.append('a report records no suite fingerprint, so scoring against one suite is unconfirmed')
+    held = compared if rule['held_out'] == 'all' else rule['held_out']
+    absent = [case for case in held if case not in compared]
+    if absent:
+        problems.append('held-out cases missing from the reports: ' + ', '.join(absent))
+    decided = [case for case in held if case in compared]
+    data = comparison(restrict(baseline, decided), restrict(candidate, decided))
+    unpaired = [case['id'] for case in data['cases'] if case['task_outcome']['difference'] is None]
+    if unpaired:
+        problems.append('held-out cases without a usable outcome on both sides: ' + ', '.join(unpaired))
+    floor = None
+    if noise is not None:
+        floor = noise_floor(restrict(baseline, decided), restrict(noise, decided), rule['min_paired_cases'])
+    elif rule['noise_baseline_required']:
+        problems.append('the rule requires a noise baseline and none was given')
+    terms = against_floor(data, floor)
+    for term, entry in terms.items():
+        why = None
+        if entry['paired_cases'] < rule['min_paired_cases']:
+            why = f"{entry['paired_cases']} paired cases, fewer than the {rule['min_paired_cases']} the rule requires"
+        elif floor and not floor['terms'][term]['usable']:
+            why = 'its floor is too thin: ' + floor['terms'][term]['reading']
+        entry['evaluable'], entry['not_evaluable'] = why is None, why
+    if not terms['task_outcome']['evaluable']:
+        problems.append('task outcome cannot be read: ' + terms['task_outcome']['not_evaluable'])
+    passes = sum(case['task_outcome']['baseline']['passes'] for case in data['cases'])
+    runs = sum(case['task_outcome']['baseline']['runs'] for case in data['cases'])
+    level = ratio(passes, runs)
+    headroom = {'threshold': rule['headroom'], 'incumbent_task_success': level, 'incumbent_runs': runs,
+                'reached': level is not None and level >= rule['headroom']}
+    regressed = [case['id'] for case in full['cases'] if (case['task_outcome']['difference'] or 0) < 0]
+    gates, verdict, gate, reason = [], None, None, None
+    if problems:
+        verdict, reason = 'undecidable', 'The evidence cannot settle the rule: ' + '; '.join(problems) + '.'
+    elif regressed:
+        verdict, gate = 'keep', 'regression'
+        reason = 'A case regressed on outcome, which nothing offsets: ' + ', '.join(regressed) + '.'
+    else:
+        outcome = terms['task_outcome']
+        for name in rule['gates']:
+            entry = terms[name]
+            if name == 'task_outcome':
+                if headroom['reached']:
+                    gates.append({'gate': name, 'result': 'skipped', 'why': f"the incumbent's task success, {plain(level)}, is at or "
+                                  f"above the headroom level {plain(rule['headroom'])}"})
+                elif outcome['beyond'] == 'higher':
+                    gates.append({'gate': name, 'result': 'adopt', 'why': 'task outcome rose beyond its floor'})
+                    verdict, gate = 'adopt', name
+                    break
+                else:
+                    gates.append({'gate': name, 'result': 'not met', 'why': f"task outcome is {outcome['beyond']} its floor"
+                                  if outcome['beyond'] == 'within' else f"task outcome is {outcome['beyond']}, not beyond its floor"})
+                continue
+            # No case regressed, so the outcome cannot be lower here: a time or token gate may be read.
+            if not entry['evaluable']:
+                gates.append({'gate': name, 'result': 'not evaluable', 'why': entry['not_evaluable']})
+                verdict, gate = 'undecidable', name
+                problems.append(f"{name.replace('_', ' ')} cannot be read: {entry['not_evaluable']}")
+                break
+            if entry['beyond'] == 'lower':
+                gates.append({'gate': name, 'result': 'adopt', 'why': f"{name.replace('_', ' ')} fell beyond its floor with outcome not lower"})
+                verdict, gate = 'adopt', name
+                break
+            gates.append({'gate': name, 'result': 'not met', 'why': f"{name.replace('_', ' ')} is {entry['beyond']} its floor"
+                          if entry['beyond'] == 'within' else f"{name.replace('_', ' ')} rose beyond its floor, so no later term can offset it"})
+            if entry['beyond'] == 'higher':
+                verdict, gate = 'keep', name
+                break
+        if verdict is None:
+            verdict, gate = 'keep', 'no gate'
+        reason = {'adopt': f"Gate {gate.replace('_', ' ')} adopts: {gates[-1]['why'] if gates else ''}.",
+                  'keep': f"No gate adopts: {gates[-1]['why'] if gates else 'no gate was read'}.",
+                  'undecidable': 'The evidence cannot settle the rule: ' + '; '.join(problems) + '.'}[verdict]
+    action = roles[verdict] if verdict in ('adopt', 'keep') else 'no decision'
+    hosts, models = zip(*(recorded(report) for report in (baseline, candidate)))
+    return {'schema_version': 1, 'verdict': verdict, 'action': action, 'gate': gate, 'reason': reason,
+            'undecidable': problems if verdict == 'undecidable' else [],
+            'proposal_sha256': proposal_sha256, 'skill': rule['skill'], 'surface': rule['surface'],
+            'roles': {'name': rule['roles'], 'incumbent': roles['incumbent'], 'candidate': roles['candidate']},
+            'rule': rule, 'preregistration': preregistration, 'suite_sha256': full['suite_sha256'],
+            'cases': {'held_out': rule['held_out'], 'decided_on': decided, 'missing': absent, 'without_usable_outcome': unpaired},
+            'headroom': headroom, 'regressed_cases': regressed, 'terms': terms, 'gates': gates, 'noise_floor': floor,
+            'hosts': {'baseline': hosts[0], 'candidate': hosts[1]}, 'models': {'baseline': models[0], 'candidate': models[1]}}
+
+
+def earliest_run(report):
+    """The earliest time the report's runs record, and what it rests on: a run's start, else when it was captured
+    (after it ran), else when the report was scored (after every run)."""
+    counts = dict.fromkeys(['started_at', 'captured_at', 'scored_at', 'none'], 0)
+    times = []
+    for row in report['cases']:
+        for key in ('started_at', 'captured_at'):
+            if row.get(key):
+                times.append(instant(row[key], f"{row['id']}: {key}"))
+                counts[key] += 1
+                break
+        else:
+            counts['scored_at' if report.get('scored_at') else 'none'] += 1
+    if counts['scored_at']:
+        times.append(instant(report['scored_at'], 'scored_at'))
+    total = len(report['cases'])
+    parts = [f"start times on {counts['started_at']} of {total} candidate runs"]
+    parts += [f"capture times, which follow the run, on {counts['captured_at']}"] * bool(counts['captured_at'])
+    parts += [f"the candidate report's scoring time, which follows every run, for {counts['scored_at']}"] * bool(counts['scored_at'])
+    parts += [f"no time for {counts['none']}"] * bool(counts['none'])
+    return (min(times) if times else None), counts, '; '.join(parts)
+
+
+def preregistration(entries, digest, candidate):
+    """Refuse a proposal registered after the candidate ran; say how well the order is established."""
+    registered = [instant(entry['recorded_at'], 'recorded_at') for entry in entries
+                  if entry['type'] == 'registration' and entry['proposal_sha256'] == digest]
+    if not registered:
+        raise ValueError(f'Proposal {digest[:12]} is not registered in the ledger: register it with `evaluate.py register` '
+                         'before any candidate run, then run the candidate')
+    at = min(registered)
+    earliest, counts, basis = earliest_run(candidate)
+    if earliest is not None and at >= earliest:
+        raise ValueError(f'Proposal {digest[:12]} was registered at {at.isoformat()}, not before the candidate ran '
+                         f'({earliest.isoformat()}; {basis}). A rule written after a run can fit it: register a new proposal '
+                         'and run the candidate again')
+    status = 'unverified' if earliest is None else 'verified' if counts['started_at'] == len(candidate['cases']) else 'partly verified'
+    return {'status': status, 'registered_at': at.isoformat(), 'earliest_candidate_time': earliest and earliest.isoformat(),
+            'basis': basis, 'counts': counts}
+
+
+def read_ledger(path):
+    """Every entry of an append-only experiment ledger; a malformed one is refused, never repaired."""
+    if not path.exists():
+        return []
+    text = path.read_text()
+    if text and not text.endswith('\n'):
+        raise ValueError(f'{path}: the last line is unterminated; refusing a malformed ledger')
+    entries, registered = [], set()
+    for line_number, line in enumerate(text.splitlines(), 1):
+        where = f'{path}:{line_number}'
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            raise ValueError(f'{where}: not a JSON object; refusing a malformed ledger') from None
+        if not isinstance(entry, dict) or entry.get('schema_version') != 1 or entry.get('type') not in LEDGER_KEYS \
+                or not LEDGER_KEYS[entry['type']] <= set(entry) or not isinstance(entry['proposal_sha256'], str) \
+                or not SHA256.fullmatch(entry['proposal_sha256']):
+            raise ValueError(f'{where}: not a registration or verdict entry; refusing a malformed ledger')
+        instant(entry['recorded_at'], f'{where}: recorded_at')
+        if entry['type'] == 'registration':
+            registered.add(entry['proposal_sha256'])
+        elif entry['proposal_sha256'] not in registered:
+            raise ValueError(f'{where}: a verdict for a proposal registered nowhere above it; refusing a malformed ledger')
+        entries.append(entry)
+    return entries
+
+
+def append_ledger(path, entry):
+    """Add one line. Earlier lines are never rewritten, and nothing is added to a malformed ledger."""
+    read_ledger(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('a') as stream:
+        stream.write(json.dumps(entry) + '\n')
+
+
+def register(proposal_path, ledger, now=None):
+    """Record a proposal and its decision rule, before any candidate run. Returns the entry written."""
+    data = proposal_path.read_bytes()
+    value = load(proposal_path)
+    validate_proposal(value)
+    if value.get('decision_rule') is None:
+        raise ValueError('Only a proposal with a decision_rule is registered: it is what compare evaluates')
+    digest = hashlib.sha256(data).hexdigest()
+    earlier = [entry['recorded_at'] for entry in read_ledger(ledger)
+               if entry['type'] == 'registration' and entry['proposal_sha256'] == digest]
+    if earlier:
+        raise ValueError(f'Proposal {digest[:12]} is already registered, at {earlier[0]}')
+    rule = validate_rule(value['decision_rule'])
+    entry = {'schema_version': 1, 'type': 'registration', 'recorded_at': (now or utc_now()).isoformat(),
+             'proposal_sha256': digest, 'proposal': str(proposal_path.resolve()), 'skill': rule['skill'],
+             'surface': rule['surface'], 'roles': rule['roles'], 'decision_rule': rule}
+    append_ledger(ledger, entry)
+    return entry
+
+
+def ledger_listing(entries):
+    """Experiments per skill: each registered proposal with the verdicts recorded against it."""
+    lines = ['# Experiment ledger', '',
+             f"{sum(e['type'] == 'registration' for e in entries)} registered proposals, "
+             f"{sum(e['type'] == 'verdict' for e in entries)} verdicts."]
+    for skill in sorted({entry['skill'] for entry in entries}):
+        lines += ['', f'## {skill}', '']
+        for entry in (e for e in entries if e['type'] == 'registration' and e['skill'] == skill):
+            roles = entry.get('roles', 'change')
+            lines.append(f"- Proposal {entry['proposal_sha256'][:12]}, {entry['surface']} ({roles.replace('_', ' ')}), "
+                         f"registered {entry['recorded_at']}")
+            verdicts = [e for e in entries if e['type'] == 'verdict' and e['proposal_sha256'] == entry['proposal_sha256']]
+            for verdict in verdicts:
+                version = f", version {verdict['skill_version']}" if verdict.get('skill_version') else ''
+                lines.append(f"  - {verdict['recorded_at']}: {verdict['verdict']} ({verdict.get('action', verdict['verdict'])}), "
+                             f"gate {verdict['gate'] or 'none'}{version}")
+            if not verdicts:
+                lines.append('  - no verdict yet')
+    return '\n'.join(lines) + '\n'
+
+
+def floor_section(data, floor):
+    """The noise floor beside each term's candidate difference."""
+    names = {'task_outcome': 'task outcome', 'wall_minutes': 'wall minutes', 'tokens': 'tokens'}
+    found = against_floor(data, floor)
+    lines = ['From a second scored run of the baseline, compared with the baseline as the candidate is (an A/A comparison). '
+             "A term's floor is the absolute mean A/A difference plus the half-width of its 95% Student t interval: the "
+             'largest mean difference two runs of the baseline could plausibly show. A candidate difference counts only '
+             'beyond it. Time and tokens are read where outcomes are level, on both comparisons. A floor resting on fewer than '
+             f"{floor['minimum_paired_cases']} paired cases is too thin to use and is not applied.", '',
+             '| Term | Candidate difference | Floor | A/A paired cases | A/A runs | Beyond the floor |',
+             '|---|---:|---:|---:|---:|---|']
+    for term in GATES:
+        entry = floor['terms'][term]
+        beyond = found[term]['beyond'] or ('floor too thin' if not entry['usable'] else 'no candidate difference')
+        lines.append(f"| {names[term]} | {signed(found[term]['difference'])} | {plain(entry['floor'])} | {entry['paired_cases']} | "
+                     f"{entry['runs']} | {beyond} |")
+    lines += ['', *(f"- {names[term].capitalize()}: {floor['terms'][term]['reading']}" for term in GATES)]
+    return lines
+
+
+def decision_section(verdict):
+    """What the pre-registered rule decided, every number it used and what kept it from deciding."""
+    names = {'task_outcome': 'task outcome', 'wall_minutes': 'wall minutes', 'tokens': 'tokens'}
+    reg = verdict['preregistration'] or {}
+    status = reg.get('status', 'not checked')
+    held = verdict['cases']['held_out']
+    lines = [f"Rule from proposal {(verdict['proposal_sha256'] or 'unregistered')[:12]} for {cell(verdict['skill'])} "
+             f"({cell(verdict['surface'])}), evaluated by code. Incumbent: {verdict['roles']['incumbent']}; candidate: "
+             f"{verdict['roles']['candidate']}.", '',
+             f"- **Verdict: {verdict['verdict']}** ({verdict['action']})" + (f", decided by {verdict['gate'].replace('_', ' ')}" if verdict['gate'] else '') + '.',
+             f"- {verdict['reason']}",
+             f"- Pre-registration: {status}" + (f": registered {reg['registered_at']}, earliest candidate time "
+                                                 f"{reg['earliest_candidate_time'] or 'none recorded'} ({reg['basis']})." if reg else '.'),
+             f"- Cases decided on: {len(verdict['cases']['decided_on'])} " + ('(all compared cases).' if held == 'all' else
+                                                                              f"held out ({', '.join(map(cell, held))})."),
+             f"- Headroom: the incumbent's task success on them is {plain(verdict['headroom']['incumbent_task_success'])} over "
+             f"{verdict['headroom']['incumbent_runs']} runs; at or above {plain(verdict['headroom']['threshold'])} skips the outcome gate: "
+             + ('reached.' if verdict['headroom']['reached'] else 'not reached.'),
+             '- Regressed cases: ' + (', '.join(map(cell, verdict['regressed_cases'])) or 'none') + '.']
+    lines += [f'- Undecidable: {problem}.' for problem in verdict['undecidable']]
+    lines += ['', '| Term | Difference | Floor | Basis | Paired cases | Beyond | Readable |', '|---|---:|---:|---|---:|---|---|']
+    for term in GATES:
+        entry = verdict['terms'][term]
+        lines.append(f"| {names[term]} | {signed(entry['difference'])} | {plain(entry['floor'])} | {entry['basis']} | "
+                     f"{entry['paired_cases']} | {entry['beyond'] or 'N/A'} | {'yes' if entry['evaluable'] else cell(entry['not_evaluable'])} |")
+    if verdict['gates']:
+        lines += ['', '| Gate | Result | Why |', '|---|---|---|',
+                  *(f"| {names[g['gate']]} | {g['result']} | {cell(g['why'])} |" for g in verdict['gates'])]
+    lines += ['', 'The ordered gates and their default thresholds are the owner\'s choice, inferred from published '
+              'hill-climbing guides; they are not a published standard.']
+    return lines
 
 
 def validate_proposal(value):
@@ -957,8 +1377,11 @@ def validate_proposal(value):
             or not isinstance(value.get('reason'), str) or not value['reason'].strip():
         raise ValueError("A proposal has schema_version 1, decision 'keep' or 'change', and a reason")
     lessons = value.get('lessons', [])
-    if not isinstance(lessons, list) or bool(lessons) != (value['decision'] == 'change'):
-        raise ValueError("'keep' carries no lessons; 'change' carries at least one")
+    rule = value.get('decision_rule')
+    # Testing whether an external skill earns its place changes nothing yet, so it has no lesson to state.
+    trial = isinstance(rule, dict) and rule.get('roles') == 'external_skill'
+    if not isinstance(lessons, list) or (bool(lessons) if value['decision'] == 'keep' else not (lessons or trial)):
+        raise ValueError("'keep' carries no lessons; 'change' carries at least one, unless it tests an external skill")
     for lesson in lessons:
         evidence = lesson.get('evidence') if isinstance(lesson, dict) else None
         if evidence is None or any(not isinstance(lesson.get(key), str) or not lesson[key].strip() for key in ('cue', 'lesson')) \
@@ -974,6 +1397,11 @@ def validate_proposal(value):
             raise ValueError('A retest states, before it runs: ' + ', '.join(RETEST))
         if len({' '.join(retest[key].split()).casefold() for key in RETEST[1:]}) == 1:
             raise ValueError('A retest whose every result leads to the same action decides nothing')
+    if value.get('decision_rule') is not None:
+        # The structured form of a retest: `compare --proposal` evaluates it once `register` has recorded it.
+        if value['decision'] != 'change':
+            raise ValueError("'keep' changes nothing, so it carries no decision rule")
+        validate_rule(value['decision_rule'])
     return len(lessons)
 
 
@@ -1265,6 +1693,17 @@ def main():
     comparing.add_argument('--candidate', type=Path, required=True)
     comparing.add_argument('--report', type=Path, required=True)
     comparing.add_argument('--json', type=Path, help='Also write the paired per-case differences as JSON')
+    comparing.add_argument('--noise-baseline', type=Path,
+                           help='A second scored run of the baseline, same suite and cases: sets each term\'s noise floor')
+    comparing.add_argument('--proposal', type=Path,
+                           help='Evaluate this registered proposal\'s decision_rule and record the verdict in the ledger')
+    comparing.add_argument('--ledger', type=Path, help="Experiment ledger; default <profile store>/ledger.jsonl")
+    comparing.add_argument('--skill-version', help='Version of the skill under change, for the ledger: a commit or tree digest')
+    registering = sub.add_parser('register', help='Record a proposal and its decision rule in the ledger before any candidate run')
+    registering.add_argument('--proposal', type=Path, required=True)
+    registering.add_argument('--ledger', type=Path, help="Default <profile store>/ledger.jsonl")
+    listing = sub.add_parser('ledger', help='List the experiments in a ledger per skill, with their verdicts')
+    listing.add_argument('--ledger', type=Path, help="Default <profile store>/ledger.jsonl")
     args = parser.parse_args()
     try:
         if args.command == 'profiles':
@@ -1276,14 +1715,55 @@ def main():
             value = load(args.file)
             count = validate_proposal(value)
             print(f'Valid proposal: {"keep the current harness" if not count else f"change, {count} lessons"}'
-                  + (', with a retest threshold and an action for each result' if value.get('retest') else ''))
+                  + (', with a retest threshold and an action for each result' if value.get('retest') else '')
+                  + (', with a decision rule for compare to evaluate' if value.get('decision_rule') else ''))
+            return
+        def ledger_path():
+            if args.ledger:
+                return args.ledger.expanduser()
+            return Path(load_profile(args.profile).get('store') or Path.home() / DEFAULT_STORE).expanduser() / LEDGER_NAME
+        if args.command == 'register':
+            ledger = ledger_path()
+            entry = register(args.proposal, ledger)
+            print(f"Registered proposal {entry['proposal_sha256'][:12]} for {entry['skill']} ({entry['surface']}) "
+                  f"at {entry['recorded_at']} in {ledger}")
+            return
+        if args.command == 'ledger':
+            print(ledger_listing(read_ledger(ledger_path())), end='')
             return
         if args.command == 'compare':
+            paths = {'baseline': args.baseline, 'candidate': args.candidate, 'noise_baseline': args.noise_baseline}
+            digests = {name: hashlib.sha256(path.read_bytes()).hexdigest() if path else None for name, path in paths.items()}
+            if args.noise_baseline and digests['noise_baseline'] == digests['baseline']:
+                raise ValueError('The noise baseline is the baseline report itself: score a second run of the baseline')
             before, after = load(args.baseline), load(args.candidate)
-            content = compare(before, after)
+            noise = load(args.noise_baseline) if args.noise_baseline else None
+            verdict, minimum = None, FLOOR_MIN_CASES
+            if args.proposal:
+                proposal = load(args.proposal)
+                validate_proposal(proposal)
+                if proposal.get('decision_rule') is None:
+                    raise ValueError('The proposal has no decision_rule for compare to evaluate')
+                minimum = validate_rule(proposal['decision_rule'])['min_paired_cases']
+                ledger = ledger_path()
+                digest = hashlib.sha256(args.proposal.read_bytes()).hexdigest()
+                checked = preregistration(read_ledger(ledger), digest, after)
+                verdict = decide(proposal['decision_rule'], before, after, noise, checked, digest)
+            content = compare(before, after, noise, verdict, minimum)
             if args.json:
+                data = comparison(before, after)
+                if noise is not None:
+                    data['noise_floor'] = noise_floor(before, noise, minimum)
+                if verdict:
+                    data['decision'] = verdict
                 args.json.parent.mkdir(parents=True, exist_ok=True)
-                args.json.write_text(json.dumps(comparison(before, after), indent=2) + '\n')
+                args.json.write_text(json.dumps(data, indent=2) + '\n')
+            if verdict:
+                append_ledger(ledger, {'schema_version': 1, 'type': 'verdict', 'recorded_at': utc_now().isoformat(),
+                                       'skill_version': args.skill_version,
+                                       'reports': {name: {'path': str(path.resolve()), 'sha256': digests[name]} if path else None
+                                                   for name, path in paths.items()},
+                                       **{key: value for key, value in verdict.items() if key != 'schema_version'}})
         else:
             profile = load_profile(args.profile)
             suite_path, catalogue = args.suite or profile.get('suite'), args.catalogue or profile.get('catalogue')
@@ -1330,6 +1810,8 @@ def main():
             report['profile'] = profile.get('name')
             # The bytes scored against: two reports are comparable only when this matches.
             report['suite_sha256'] = hashlib.sha256(suite_path.read_bytes()).hexdigest()
+            # The latest any run it scores can have started: pre-registration falls back on it when runs record no time.
+            report['scored_at'] = utc_now().isoformat()
             content = markdown(report)
             if args.json:
                 args.json.parent.mkdir(parents=True, exist_ok=True)
@@ -1337,6 +1819,11 @@ def main():
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(content)
         print(args.report)
+        if args.command == 'compare' and verdict:
+            print(f"Verdict: {verdict['verdict']} ({verdict['action']})" + (f", gate {verdict['gate']}" if verdict['gate'] else '')
+                  + f"; pre-registration {verdict['preregistration']['status']}; recorded in {ledger}")
+            for problem in verdict['undecidable']:
+                print(f'Undecidable: {problem}')
         if args.command == 'score' and args.strict:
             failed = report['summary']['missing_observations'] or any(
                 (r['routing_expected'] and r['routing_pass'] is not True) or r['outcome'] is not True or
