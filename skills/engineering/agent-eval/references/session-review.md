@@ -186,7 +186,9 @@ Claude Code assistant records, Codex rollout turn context and Copilot CLI sessio
 start, assistant message and model-change records; `exec` streams name none).
 `models` is what the records say, not a verified identity, and an empty list
 means unrecorded. `observation.json` starts with the same list in `models`, or
-null when the records name none. Explicit `--todo` files are current at extraction time. `--history` copies carry
+null when the records name none. `evidence.json` also records `usage`, and
+`observation.json` starts with the `cost` it supports: see
+[tokens and time](#tokens-and-time). Explicit `--todo` files are current at extraction time. `--history` copies carry
 their original checkpoint times; neither recovers unrecorded intermediate state.
 Extract after a session stops writing, or retain a stable copy.
 
@@ -198,7 +200,8 @@ Four formats are explicit:
   not a promised stable host interface.
 - `exec`: [Codex's documented JSONL output](https://learn.chatgpt.com/docs/non-interactive-mode)
   captured with `codex exec --json`. Retain the task request and starting repository
-  context too; the stream need not repeat the prompt.
+  context too; the stream need not repeat the prompt. An `error` item is a notice
+  that did not end the turn and is kept with its message.
 - `claude`: a Claude Code transcript,
   `~/.claude/projects/<project-slug>/<session-id>.jsonl`. The reader keeps user
   prompts, assistant text, `tool_use` calls (a skill application is a `Skill` call
@@ -218,7 +221,8 @@ Four formats are explicit:
   assistant text, tool requests and tool results (`result.content`, `success` and
   an error message). It skips the system prompt (`system.message`), injected
   instructions (`instruction.update`), reasoning, records flagged `ephemeral`, and
-  turn and usage bookkeeping. A tool call appears in the assistant message and
+  turn and usage bookkeeping (usage and shutdown records are read for
+  [tokens and time](#tokens-and-time) only). A tool call appears in the assistant message and
   again as `tool.execution_start`; the repeat is dropped as a duplicate. The
   session identity is the `sessionId` of `session.start`. Any other record type is
   reported as a warning. This is a compatibility reader, not a stable host
@@ -232,7 +236,8 @@ Four formats are explicit:
     hosted model. Seen: `session.start`, `user.message`, `assistant.message` with
     `toolRequests`, `tool.execution_start` and `tool.execution_complete` for one
     read-only tool, and the skipped system prompt, injected instruction, usage and
-    shutdown records. The event log and the JSON output gave the same public events.
+    shutdown records. The event log and the JSON output gave the same public events;
+    only the event log carried `session.usage_record` and `session.shutdown`.
   - **Schema only, not observed.** `skill.invoked`, kept as name, path and trigger
     and never its content: expect a skill application to appear as one.
     `subagent.started`, `subagent.completed` and `subagent.failed`, kept as tool
@@ -248,6 +253,95 @@ reported; inspect gaps against original sources. OpenAI documents that
 treat Claude Code's and Copilot CLI's formats the same way.
 Tool inputs/results can still contain sensitive data. Packets stay private by
 default and are not automatically redacted; review before sharing.
+
+### Tokens and time
+
+The extractor reads what each source records about tokens, the host's own totals
+and time. It judges none of it. Each source in `evidence.json` carries `usage`,
+`reported` and `timing` (null where its records carry nothing), and the packet's
+`usage` sums them:
+
+- `tokens`: one number for the task, or null.
+- `working_minutes`: the agent's working time, or null.
+- `detail`: the summed token fields.
+- `reported`: each source's host totals, in the host's own units.
+- `notes`: why a figure is missing or what it includes.
+- `definitions`: the two definitions below, so the packet explains itself.
+
+`observation.json` starts with `cost.tokens` and `cost.wall_minutes` (the working
+minutes) when the sources carry them, and without the field otherwise. They
+repeat the records; correct them if your review shows the sources cover more or
+less than the task. `parent_wakeups` is never prefilled.
+
+**Tokens** means the same on every host as nearly as the records allow: input
+tokens, cached reads and cache writes included, plus output tokens, reasoning
+included, summed over the model responses the sources record. The token fields
+are `input_tokens` and `output_tokens`, which add up to `total_tokens`, and three
+parts of them: `cached_input_tokens` and `cache_write_input_tokens` within input,
+`reasoning_output_tokens` within output. A cached token counts the same as any
+other here, so `tokens` measures work sent and received, not price: the host's
+price is under `reported`.
+
+| Format | Counted from | Where it departs from the definition |
+|---|---|---|
+| `claude` | `usage` on assistant records, once for each message id (one response is saved as several records that repeat it). Input is `input_tokens` + `cache_read_input_tokens` + `cache_creation_input_tokens`. | Messages the harness wrote itself (model `<synthetic>`) are left out. A subagent's responses are in its own transcript: see child runs below. |
+| `copilot` | `session.usage_record` records, once for each usage id. | Only the saved event log has them. The JSON output has none, so a session captured from stdout has no `tokens`. `inputTokens` included cached reads in the runs observed; that is not confirmed for a hosted model. |
+| `rollout` | `token_usage_record` records, once for each response id. Codex's input already includes cached reads and its output includes reasoning. | A rollout without those records falls back to its last `token_count`, a running total for the thread. |
+| `exec` | The last `turn.completed` usage. | It is a running total for the thread: after `codex exec resume` it includes every earlier run. Sources of one thread are counted once, at the largest. |
+
+`tokens` is null, with the reason in `notes`, when any source records no usage or
+a child session a source lists is not among the sources: a part of the task is
+not reported as its count. `detail` still shows what was counted. Where a host
+also reports a total and it differs from the sum, a note says so and the sum
+stands.
+
+**Host totals** are kept as the host states them and never converted:
+
+- Claude Code: `usd` (its own estimate of the price), `api_seconds`, `total_tokens`
+  and `models`, from the transcript's `cost-state` record.
+- Copilot CLI: `ai_credits`, `premium_requests`, `api_seconds`, `total_tokens` and
+  the `agents` it accounted for, from `session.shutdown`; `ai_credits_status` is
+  `unavailable` with a model you supply. From JSON output, the `result` line's
+  `premium_requests`, `api_seconds` and `session_seconds`.
+- Codex: `total_tokens`, the thread's own running total, and `turn_seconds`, the
+  sum of its turn durations, both from the rollout. It reports no price.
+
+**Working time** leaves out the time the human took. From record timestamps, a
+span opens at a user prompt and closes at the last record the agent or its tools
+wrote before the next user prompt; `working_minutes` is the sum of the spans.
+So the wait for the next prompt is left out. Time the agent waited for an
+approval or an answer inside a turn is not: nothing in the records separates it.
+A prompt queued while the agent worked opens no span. Records written with a
+prompt (context, settings) or while nothing ran are not agent activity. Each
+source's `timing` gives `working_seconds`, `spans` and `elapsed_seconds`, first
+record to last. `exec` streams carry no timestamps, so they give no time. When a
+source that is not a child run has no usable timestamps, `working_minutes` is
+null. The reference adapter's `cost.wall_minutes` is a different measure, its own
+clock around the host process: do not mix the two in one comparison.
+
+**Child runs.** A sub-agent's tokens count; its time does not, because it
+overlaps its parent's.
+
+- Claude Code: a subagent transcript is a source of its own (every record a
+  sidechain). The parent lists it under `child_sessions`, and `tokens` stays null
+  until each one is extracted.
+- Codex: a child thread has its own rollout, marked a child from its
+  `session_meta`. The parent's rollout does not list it, so nothing tells the
+  extractor one is missing: find child rollouts yourself and add them. Whether an
+  `exec` stream's total includes child threads is not known.
+- Copilot CLI: sub-agent calls are expected as usage records in the same log and
+  are counted when present; the shutdown record's `agents` names what the host
+  accounted for.
+
+Evidence, December 2026. Hosted model: Claude Code 2.1.347, three short runs, in
+each of which the sum equalled the total Claude Code printed; none used a
+subagent. Stand-in model endpoint: codex-cli 0.177.1 (per-response records, the
+running total and its growth across a resume, turn durations) and Copilot CLI
+1.0.125 (usage and shutdown records). Synthetic records only: Claude Code
+subagent transcripts with usage, and every child-run rule above. Read in Codex's
+source, not seen in a file: the `session_meta` fields that mark a child thread.
+Not observed: sub-agent usage on any host, and Copilot CLI's counts with a hosted
+model.
 
 ## Check that the agent could not read its rubric
 

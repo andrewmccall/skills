@@ -12,6 +12,17 @@ from pathlib import Path
 from evaluate import DEFAULT_STORE, criterion, expand, load, load_profile
 
 FORMATS = {'rollout', 'exec', 'claude', 'copilot'}
+# One vocabulary for every host's usage records. Input counts every token sent, cached reads and cache
+# writes included; output counts every token returned, reasoning included; the other three are parts.
+TOKENS = ('input_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'output_tokens', 'reasoning_output_tokens')
+DEFINITIONS = {
+    'tokens': 'Input tokens (cached reads and cache writes included) plus output tokens (reasoning included), summed '
+              'over the model responses the sources record. A running total stands in where a format records only that.',
+    'working_minutes': 'From record timestamps: each span runs from a user prompt to the last agent record before the '
+                       'next user prompt, so time the agent waited for the next prompt is left out and time it waited '
+                       'for an approval is not. Spans are summed over the sources that are not child runs, which overlap '
+                       'their parent.',
+}
 
 
 def project_identity(project):
@@ -58,6 +69,186 @@ CLAUDE_INJECTED = ('<system-reminder>', '<command-', '<local-command-', '<task-n
                    '<user-prompt-submit-hook>', 'Caveat: The messages below were generated')
 CLAUDE_COMPACTION = 'This session is being continued from a previous conversation'
 CLAUDE_NO_MODEL = '<synthetic>'  # the model field of a message the harness wrote itself
+
+
+def whole(value):
+    return value if type(value) is int and value >= 0 else 0
+
+
+def tokens(usage, names):
+    """One usage record in the shared vocabulary; None when it carries no token count at all."""
+    if not isinstance(usage, dict) or not any(type(usage.get(name)) is int for name in names.values()):
+        return None
+    return {field: whole(usage.get(names[field])) if field in names else 0 for field in TOKENS}
+
+
+CODEX_USAGE = {field: field for field in TOKENS}  # input already includes cached reads; output includes reasoning
+COPILOT_USAGE = {'input_tokens': 'inputTokens', 'cached_input_tokens': 'cacheReadTokens', 'cache_write_input_tokens': 'cacheWriteTokens',
+                 'output_tokens': 'outputTokens', 'reasoning_output_tokens': 'reasoningTokens'}
+
+
+def claude_tokens(usage):
+    """Claude Code reports uncached input, cache reads and cache writes apart: input here is their sum."""
+    found = tokens(usage, {'input_tokens': 'input_tokens', 'cached_input_tokens': 'cache_read_input_tokens',
+                           'cache_write_input_tokens': 'cache_creation_input_tokens', 'output_tokens': 'output_tokens'})
+    if found:
+        found['input_tokens'] += found['cached_input_tokens'] + found['cache_write_input_tokens']
+        details = usage.get('output_tokens_details')
+        found['reasoning_output_tokens'] = whole(details.get('thinking_tokens')) if isinstance(details, dict) else 0
+    return found
+
+
+def claude_reported(model_usage, usd=None, api_ms=None):
+    """Claude Code's own totals, from a transcript's cost-state record or the result `claude -p` prints. The dollars are its estimate."""
+    models = {name: use for name, use in model_usage.items() if isinstance(use, dict)} if isinstance(model_usage, dict) else {}
+    fields = ('inputTokens', 'cacheReadInputTokens', 'cacheCreationInputTokens', 'outputTokens')
+    return {**({'usd': usd} if number(usd) else {}), **({'api_seconds': round(api_ms / 1000, 3)} if number(api_ms) else {}),
+            **({'total_tokens': sum(whole(use.get(field)) for use in models.values() for field in fields), 'models': sorted(models)}
+               if models else {})}
+
+
+def copilot_reported(data):
+    """Copilot CLI's own totals, from a session.shutdown record or the result line its JSON output ends with."""
+    found = {}
+    for name, key, scale in [('ai_credits', 'totalNanoAiu', 1e9), ('premium_requests', 'totalPremiumRequests', 1),
+                             ('premium_requests', 'premiumRequests', 1), ('api_seconds', 'totalApiDurationMs', 1000),
+                             ('session_seconds', 'sessionDurationMs', 1000)]:
+        if number(data.get(key)):
+            found[name] = round(data[key] / scale, 9)
+    snapshot = data.get('accountingSnapshot')
+    if isinstance(snapshot, dict) and isinstance(snapshot.get('aiCreditsStatus'), str):
+        found['ai_credits_status'] = snapshot['aiCreditsStatus']  # `unavailable` with a model the user supplies
+    models, agents = (data.get(key) if isinstance(data.get(key), dict) else {} for key in ('modelMetrics', 'agentMetrics'))
+    counted = [tokens(model.get('usage'), COPILOT_USAGE) for model in models.values() if isinstance(model, dict)]
+    if any(counted):
+        found['total_tokens'] = sum(use['input_tokens'] + use['output_tokens'] for use in counted if use)
+    if agents:
+        found['agents'] = sorted(agents)  # `main` and one name for each sub-agent the host accounted for
+    return found
+
+
+def number(value):
+    return type(value) in (int, float) and value >= 0
+
+
+def seconds(stamp):
+    """A record's ISO 8601 timestamp as epoch seconds, or None."""
+    try:
+        at = datetime.datetime.fromisoformat(stamp.replace('Z', '+00:00'))
+    except (AttributeError, ValueError):
+        return None
+    return (at if at.tzinfo else at.replace(tzinfo=datetime.timezone.utc)).timestamp()
+
+
+class Meter:
+    """What one source's records say about tokens, the host's own totals and time. Nothing here is judged."""
+    BASIS = {'claude': 'usage on assistant records, one per message id',
+             'copilot': 'session.usage_record records, one per model call',
+             'rollout': 'token_usage_record records, one per model response',
+             'exec': 'the last turn.completed usage, a running total for the thread'}
+
+    def __init__(self, format):
+        self.format, self.requests, self.running, self.reported = format, {}, None, {}
+        self.thread, self.child, self.main, self.side = None, False, 0, 0
+        self.opened = self.latest = self.first = self.last = None
+        self.working, self.spans = 0.0, 0
+
+    def read(self, row, produced):
+        """Take one record and the public events it produced."""
+        kind = row.get('type')
+        prompt = any(e['kind'] == 'message' and e.get('role') == 'user' and not e.get('sidechain') for e in produced)
+        acted = any(e['kind'] != 'message' or e.get('role') != 'user' or e.get('sidechain') for e in produced)
+        if self.format == 'claude':
+            message = row.get('message') if isinstance(row.get('message'), dict) else {}
+            used = claude_tokens(message.get('usage')) if kind == 'assistant' and message.get('model') != CLAUDE_NO_MODEL else None
+            if used:
+                # One response is saved as a record for each content block, every one repeating its usage: keep the last.
+                self.requests[message.get('id') or row.get('uuid') or len(self.requests)] = used
+            elif kind == 'cost-state':
+                self.reported = claude_reported(row.get('modelUsage'), row.get('totalCostUSD'), row.get('totalAPIDuration'))
+            if kind in {'user', 'assistant'}:
+                self.side += bool(row.get('isSidechain'))
+                self.main += not row.get('isSidechain')
+            prompt = prompt and not any(e.get('phase') == 'queued' for e in produced)  # typed while the agent worked
+            acted = kind == 'assistant' or (acted and kind != 'attachment')
+        elif self.format == 'copilot':
+            data = row.get('data') if isinstance(row.get('data'), dict) else {}
+            if kind == 'session.usage_record':
+                usage = data.get('usage') if isinstance(data.get('usage'), dict) else {}
+                used, accounting = tokens(usage, COPILOT_USAGE), usage.get('accounting')
+                if used:
+                    identity = accounting.get('usageId') if isinstance(accounting, dict) else None
+                    self.requests[identity or row.get('id') or len(self.requests)] = used
+            elif kind == 'session.shutdown':
+                self.reported = {**self.reported, **copilot_reported(data)}
+            elif kind == 'result' and isinstance(row.get('usage'), dict):
+                self.reported = {**copilot_reported(row['usage']), **self.reported}
+            prompt = prompt and not any('source' in e for e in produced)  # a sourced message is one the harness or an agent wrote
+            acted = isinstance(kind, str) and (kind.startswith(('assistant.', 'tool.', 'subagent.', 'skill.', 'model.'))
+                                               or kind in {'session.usage_record', 'session.error', 'abort'})
+        elif self.format == 'rollout':
+            payload = row.get('payload') if isinstance(row.get('payload'), dict) else {}
+            item = payload.get('type')
+            if kind == 'session_meta':
+                source = payload.get('source')
+                self.thread = payload.get('id') if isinstance(payload.get('id'), str) else self.thread
+                self.child = payload.get('thread_source') == 'subagent' or (isinstance(source, dict) and 'subagent' in source)
+            elif kind == 'token_usage_record':
+                used, thread = tokens(payload.get('usage'), CODEX_USAGE), payload.get('thread_token_usage')
+                if used:
+                    self.requests[payload.get('response_id') or len(self.requests)] = used
+                if isinstance(thread, dict) and number(thread.get('total_tokens')):
+                    self.reported['total_tokens'] = thread['total_tokens']
+            elif kind == 'event_msg' and item == 'token_count':
+                info = payload.get('info') if isinstance(payload.get('info'), dict) else {}
+                self.running = tokens(info.get('total_token_usage'), CODEX_USAGE) or self.running
+            elif kind == 'event_msg' and item == 'task_complete' and number(payload.get('duration_ms')):
+                self.reported['turn_seconds'] = round(self.reported.get('turn_seconds', 0) + payload['duration_ms'] / 1000, 3)
+            # Context, settings and the turn's opening records are written with the prompt, not by the agent.
+            acted = (kind == 'response_item' and not (item == 'message' and payload.get('role') != 'assistant')) \
+                or kind == 'token_usage_record' or (kind == 'event_msg' and item in {'task_complete', 'token_count', 'turn_aborted'})
+        else:
+            if kind == 'thread.started' and isinstance(row.get('thread_id'), str):
+                self.thread = row['thread_id']
+            elif kind == 'turn.completed':
+                self.running = tokens(row.get('usage'), CODEX_USAGE) or self.running
+            prompt = acted = False  # the stream carries no timestamps
+        at = seconds(row.get('timestamp'))
+        if at is None:
+            return
+        self.first, self.last = (at if self.first is None else min(self.first, at)), (at if self.last is None else max(self.last, at))
+        if prompt:
+            self.close()
+            self.opened = at
+        elif acted:
+            self.opened = at if self.opened is None else self.opened  # a source that starts mid-turn
+            self.latest = at if self.latest is None else max(self.latest, at)
+
+    def close(self):
+        if self.opened is not None and self.latest is not None:
+            self.working += max(0.0, self.latest - self.opened)
+            self.spans += 1
+        self.opened = self.latest = None
+
+    def results(self):
+        """The source's `usage`, `reported`, `timing` and `child` entries; None where the records carry nothing."""
+        self.close()
+        counted = list(self.requests.values())
+        total = {field: sum(use[field] for use in counted) for field in TOKENS} if counted else self.running
+        usage = None
+        if total:
+            usage = {**total, 'total_tokens': total['input_tokens'] + total['output_tokens'], 'basis': self.BASIS[self.format]}
+            if counted:
+                usage['requests'] = len(counted)
+            else:
+                # Codex adds every earlier turn of the thread to this figure, earlier runs of a resumed thread included.
+                usage.update(basis='the last token_count running total' if self.format == 'rollout' else usage['basis'],
+                             running_total=True, **({'thread': self.thread} if self.thread else {}))
+        timing = None
+        if self.first is not None and self.spans:
+            timing = {'working_seconds': round(self.working, 3), 'spans': self.spans, 'elapsed_seconds': round(self.last - self.first, 3)}
+        child = self.child or (self.format == 'claude' and self.side > 0 and self.main == 0)
+        return {'usage': usage, 'reported': self.reported or None, 'timing': timing, **({'child': True} if child else {})}
 
 
 def claude_events(row, warnings):
@@ -199,7 +390,7 @@ def copilot_events(row, warnings, models):
 def extract(path, format):
     data = path.read_bytes()
     events, skipped, warnings, seen, models = [], collections.Counter(), set(), set(), set()
-    meta = {}
+    meta, meter = {}, Meter(format)
     for line, text in enumerate(data.decode().splitlines(), 1):
         if not text.strip():
             continue
@@ -229,6 +420,7 @@ def extract(path, format):
                 produced = claude_events(row, warnings) if format == 'claude' else copilot_events(row, warnings, models)
             except ValueError as error:
                 raise ValueError(f'{path}:{line}: {error}') from error
+            meter.read(row, produced)
             if not produced:
                 skipped[str(kind)] += 1
             for event in produced:
@@ -292,6 +484,7 @@ def extract(path, format):
                     'mcp_tool_call': ['server', 'tool', 'arguments', 'result', 'error', 'status'],
                     'web_search': ['query', 'action'],
                     'todo_list': ['items'],
+                    'error': ['message'],  # a notice that did not end the turn
                 }
                 if item_kind in fields:
                     event = {'kind': kind, 'item_type': item_kind,
@@ -300,6 +493,7 @@ def extract(path, format):
                     warnings.add(f'Unsupported exec item: {item_kind}')
             else:
                 warnings.add(f'Unsupported exec record: {kind}')
+        meter.read(row, [event] if event else [])
         if event is None:
             skipped[str(kind)] += 1
             continue
@@ -321,7 +515,8 @@ def extract(path, format):
     if not events:
         raise ValueError(f'{path}: no supported public events for {format}')
     source = {'path': str(path.resolve()), 'format': format, 'sha256': hashlib.sha256(data).hexdigest(),
-              'models': sorted(models), 'events': events, 'skipped_records': dict(skipped), 'warnings': sorted(warnings)}
+              'models': sorted(models), 'events': events, 'skipped_records': dict(skipped), 'warnings': sorted(warnings),
+              **meter.results()}
     if format == 'claude':
         # Claude Code keeps subagent transcripts beside the parent as <session>/subagents/*.jsonl.
         children = sorted(str(p.resolve()) for p in (path.parent / path.stem / 'subagents').glob('*.jsonl'))
@@ -403,6 +598,37 @@ def exposure(sources, markers, limit=40):
     return hits[:limit], len(hits)
 
 
+def measured(sources):
+    """Tokens and agent working time summed over the sources, each left None unless every source that should carry it does."""
+    notes, counted, reviewed = [], {}, {source['path'] for source in sources}
+    for source in sources:
+        usage = source.get('usage')
+        if not usage:
+            notes.append(f"No token usage in {source['path']}")
+            continue
+        # A running total already holds the thread's earlier turns: count each thread once, at its largest.
+        key = ('thread', usage['thread']) if usage.get('running_total') and usage.get('thread') else ('path', source['path'])
+        if key not in counted or usage['total_tokens'] > counted[key]['total_tokens']:
+            counted[key] = usage
+        if usage.get('running_total'):
+            notes.append(f"Tokens in {source['path']} are a running total for its thread: earlier turns and runs are in it")
+        reported = (source.get('reported') or {}).get('total_tokens')
+        if reported is not None and reported != usage['total_tokens']:
+            notes.append(f"The host reports {reported} tokens for {source['path']}; its records sum to {usage['total_tokens']}")
+    unread = sorted({child for source in sources for child in source.get('child_sessions', [])} - reviewed)
+    if unread:
+        notes.append(f'Tokens are left out: {len(unread)} child session(s) are not extracted')
+    detail = {field: sum(usage[field] for usage in counted.values()) for field in (*TOKENS, 'total_tokens')} if counted else None
+    whole_task = bool(sources) and all(source.get('usage') for source in sources) and not unread
+    timed = [source for source in sources if not source.get('child')]
+    notes += [f"No usable timestamps in {source['path']}" for source in timed if not source.get('timing')]
+    working = round(sum(source['timing']['working_seconds'] for source in timed) / 60, 3) \
+        if timed and all(source.get('timing') for source in timed) else None
+    return {'tokens': detail['total_tokens'] if whole_task else None, 'working_minutes': working, 'detail': detail,
+            'reported': [{'source': source['path'], **source['reported']} for source in sources if source.get('reported')],
+            'notes': notes, 'definitions': DEFINITIONS}
+
+
 def prepare(paths, format, case, label, todos=(), history=None, suite_path=None):
     if len({p.resolve() for p in paths}) != len(paths):
         raise ValueError('Duplicate session path')
@@ -440,7 +666,7 @@ def prepare(paths, format, case, label, todos=(), history=None, suite_path=None)
     packet = {'schema_version': 1, 'case_id': case['id'], 'captured_at': captured,
               'suite_sha256': hashlib.sha256(suite_path.read_bytes()).hexdigest() if suite_path and suite_path.is_file() else None,
               'models': sorted({model for source in sources for model in source['models']}),
-              'sources': sources, 'todo_snapshots': states,
+              'usage': measured(sources), 'sources': sources, 'todo_snapshots': states,
               'limitations': ['Public records only; no reasoning/thinking, system, developer or injected context messages.',
                               'No inferred skill invocations, parent relationships, action steps or success.',
                               'Source line numbers are evidence references, not useful-action steps.',
@@ -456,12 +682,14 @@ def prepare(paths, format, case, label, todos=(), history=None, suite_path=None)
     if total:
         gaps.append(f'{total} rubric marker(s) appear in the session: review rubric_exposure before judging outcomes')
     packet['gaps'] = gaps
-    # `models` repeats what the records name, null when they name none; it is not a judgement.
+    # `models` and `cost` repeat what the records carry, absent where they carry none; neither is a judgement.
+    cost = {field: packet['usage'][key] for field, key in [('tokens', 'tokens'), ('wall_minutes', 'working_minutes')]
+            if packet['usage'][key] is not None}
     observation = {'case_id': case['id'], 'label': label, 'models': packet['models'] or None, 'rubric_exposed': None,
                    'provenance': 'session-review:' + ','.join(s['path'] for s in sources),
                    'complete': False,
                    'coverage': {k: False for k in ['invocations', 'actions', 'questions', 'decisions']},
-                   'invocations': [], 'actions': [], 'questions': [], 'decisions': [], 'cost': {},
+                   'invocations': [], 'actions': [], 'questions': [], 'decisions': [], 'cost': cost,
                    'outcome': {criterion(c)['id']: {'passed': None, 'evidence': []} for c in case['outcome_criteria']}}
     return packet, observation
 

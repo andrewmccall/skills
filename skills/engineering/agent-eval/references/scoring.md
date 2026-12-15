@@ -174,57 +174,180 @@ python3 scripts/evaluate.py --suite /path/to/suite.json run --label candidate \
   --isolation '...' --output <store>/benchmark/runs/candidate.jsonl --timeout 1800 \
   --adapter 'python3 /installed/agent-eval/scripts/adapter.py --host codex
              --artifacts <store>/benchmark/runs/candidate --fixture /path/to/prepared-project
+             --workspace-root /path/to/a/neutral/directory --skill /path/to/variant/skill-name
              --timeout 1700 -- --sandbox workspace-write'
 ```
 
-- **Fixture.** A prepared project, copied fresh for each case, with the variant
-  under test already installed in it (for example by the skills CLI, which knows
-  each host's skill directory). A case's `context.fixture` overrides `--fixture`.
-- **Refusals.** It stops before launching when the workspace holds an
-  `agent-eval` skill or a JSON/YAML file with outcome criteria. It checks the
-  workspace only: a user-level install of this skill is still visible to the
-  agent, so remove it or say so in `--isolation`.
-- **Neutral workspace.** An agent reads its working directory, so the path must
-  not say that this is a measurement or which variant it is. The agent works in
-  `<workspace-root>/work-<random hex>`, by default under the system temporary
-  directory; `--workspace-root` chooses another parent. The adapter stops,
-  creating nothing, when the resolved path contains `eval`, `test`, `judge`,
+- **Fixture.** A prepared project, copied fresh for each case. The order is:
+  the request's `fixture` (the absolute path the runner sends for a case that
+  declares one), then the case's `context.fixture` (older suites), then
+  `--fixture`. It must be an existing directory. A variant
+  that installs at project level is already in the fixture; one that installs at
+  user level goes in with `--skill`.
+- **Clean home.** Every run gets a new, empty home directory,
+  `<home-root>/home-<random hex>`. `HOME` points at it and the host's
+  configuration variable points inside it (see the host table), so your own
+  instructions, memory, settings, installed skills and earlier sessions are out of
+  the agent's reach. `--home-root` chooses the parent; the default is the workspace
+  root. The home is never inside the workspace, and its path obeys the same
+  revealing-word rule. `HOME` moves, not only the configuration variable, because
+  Codex reads `$HOME/.agents/skills` whatever `CODEX_HOME` says, and Copilot CLI
+  reads it while `COPILOT_HOME` is `$HOME/.copilot`.
+  What a clean home does not remove: the skills a host bundles with itself (see
+  Evidence), system-wide configuration outside any home, and files the agent can
+  still open by absolute path. It is not a sandbox: that is a host argument.
+- **Skills.** `--skill <directory>`, repeatable, copies a skill directory (one
+  that holds `SKILL.md`) into the clean home's user-level skill location, under its
+  directory name. With no `--skill` and nothing in the fixture, the run is the
+  no-skill arm. `capture.skills` lists each one's name, source, installed path and
+  tree digest.
+- **Environment.** The host CLI is not given your environment. It gets, when
+  set: `PATH`, `LANG`, `LANGUAGE`, `LC_*`, `TERM`, `TZ`, `TMPDIR`, `TEMP`, `TMP`,
+  `USER`, `LOGNAME`, `SHELL`, the proxy variables (`HTTPS_PROXY`, `HTTP_PROXY`,
+  `NO_PROXY`, `ALL_PROXY`, and their lower-case forms), `SSL_CERT_FILE`,
+  `SSL_CERT_DIR`, `NODE_EXTRA_CA_CERTS`, and the host's own login variables from
+  the table. `--pass-env NAME`, repeatable, adds one more; naming a variable that
+  is not set stops the run. `capture.environment` lists the names given, never a
+  value. An agent can read every variable its host is given: pass no token you
+  would not hand the agent. The host's standard input is empty.
+- **Authentication.** A clean home holds no login, so the host must be able to
+  authenticate from a variable:
+
+  | Host | You supply |
+  |---|---|
+  | Claude Code | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `CLAUDE_CODE_OAUTH_TOKEN` (the long-lived token `claude setup-token` prints) in the adapter's environment. A cloud provider login needs its variables named with `--pass-env`. |
+  | Codex | `CODEX_API_KEY` in the environment. For a ChatGPT login, `--credential-file ~/.codex/auth.json`: the file is copied into the clean home for the run and deleted before the home is kept. A model provider you configure after `--` needs its key variable named with `--pass-env`. |
+  | Copilot CLI | `COPILOT_GITHUB_TOKEN` in the environment. `GH_TOKEN` and `GITHUB_TOKEN` also authenticate it but are not passed unless you name them: they usually open more than Copilot. Its own-model variables (`COPILOT_PROVIDER_BASE_URL`, `COPILOT_MODEL`, `COPILOT_OFFLINE`) need `--pass-env` too. |
+
+  `--credential-file` takes Codex's `auth.json` and nothing else; a whole home is
+  never copied. Codex may rewrite the copy when it renews the login, and the
+  renewed copy is deleted with it, so your own file can then be stale: prefer the
+  variable.
+- **Keeping your own home.** `--keep-home` runs with your `HOME` and host
+  configuration instead. The environment list still applies; `--skill` and
+  `--credential-file` are refused, because nothing is written into your home.
+  `capture.home.mode` is `kept` and the capture carries a gap saying what was in
+  reach. Say so in `--isolation`. Otherwise `capture.home` gives `mode: clean`,
+  `ran_as` (the path the session's records name), `path` and `config` (where the
+  home and its configuration directory are now) and `variable`.
+- **Refusals.** It stops, creating nothing, when: the fixture or a `--skill`
+  directory holds a JSON/YAML file with outcome criteria (a rubric is never put
+  in front of the agent, and no option allows it); the fixture holds an
+  `agent-eval` skill; a `--skill` directory is or contains the `agent-eval` skill
+  and `--allow-eval-skill` is not given (with it the skill is installed and the
+  capture carries a gap: this is for measuring the eval skill itself); a `--skill`
+  directory has no `SKILL.md`, or two share a directory name; `--credential-file`
+  names anything but the host's listed file; `--pass-env` names an unset variable;
+  or a path carries a revealing word.
+- **Neutral paths.** An agent reads its working directory and its home, so
+  neither path may say that this is a measurement or which variant it is. The
+  agent works in `<workspace-root>/work-<random hex>`, by default under the system
+  temporary directory; `--workspace-root` chooses another parent. The adapter
+  stops when a resolved path contains `eval`, `test`, `judge`,
   `rubric`, `score`, `benchmark`, `experiment`, `candidate` or `baseline`, in any
   case and inside longer words (`latest` contains `test`).
   `--allow-revealing-path` runs anyway and records the words as a capture gap;
-  say so in `--isolation`. Only the path is checked: file names inside the
-  fixture, the prompt and environment variables are yours to keep neutral.
+  say so in `--isolation`. Only the paths are checked: file names inside the
+  fixture, skill names, the prompt and the variables you pass are yours to keep
+  neutral.
+- **Codex needs a home outside the system temporary directory.** With its home
+  under that directory, Codex warns and does not put its helper commands
+  (`apply_patch`) on the agent's `PATH`. The adapter records this as a capture gap.
+  Give `--workspace-root` or `--home-root` a directory elsewhere for Codex runs.
 - **Kept for the judge.** When the run ends, however it ends, the workspace moves
-  to `<artifacts>/<hash>/workspace`. `capture.workspace` is where the files now
-  are; `capture.ran_in` is the path the session's own records name. The hash
-  stands for the case id, which can name the expected answer.
+  to `<artifacts>/<hash>/workspace` and the clean home to `<artifacts>/<hash>/home`.
+  `capture.workspace` is where the files now are; `capture.ran_in` is the path the
+  session's own records name. The hash stands for the case id, which can name the
+  expected answer. A kept home can hold what the host wrote about you (Claude Code
+  writes an account and a machine identifier): keep the artifacts private.
 - **What ran.** `capture.host_version` is the first line of `<bin> --version`,
   or null when the CLI does not answer. `capture.fixture_sha256` is a SHA-256
   over the copied tree (sorted relative paths, file bytes, symlink targets), taken
   before the agent starts: equal digests show two runs began from the same files.
+- **Cost.** `cost.wall_minutes` is the adapter's own clock around the host
+  process, start-up included. `cost.tokens` is the count the captured session
+  records, as [session-review.md](session-review.md#tokens-and-time) defines it,
+  and is absent when the session records none. `capture.usage` keeps the detail:
+  the token fields, `working_minutes` from the session's timestamps, the host's own
+  totals in its own units under `reported`, and notes. `wall_minutes` here and the
+  working time `session.py` derives measure different things; compare like with
+  like.
 - **Repeats.** When the request carries `"attempt": n`, the observation echoes
   `attempt` and that attempt's artifacts go to `<artifacts>/<hash>-<n>/`.
 - **Unusable runs.** When the host CLI times out or cannot be launched, the
   adapter still writes its observation, marked `unusable`: `timeout` or
   `adapter_error`. A non-zero host exit is a capture gap for the judge, not
-  unusable: it may be the agent's own failure.
+  unusable: it may be the agent's own failure. Every observation says how the
+  host process ended in `capture.host_exit`: `status` (its exit status, null when
+  it did not end by itself), `timed_out` and `launched` (false when it never
+  started). A refusal writes no observation: the adapter prints the reason and
+  exits 2.
 - **Host arguments.** Everything after `--` goes to the host CLI unchanged.
   Permissions, sandbox and model are the operator's choice; the adapter adds none,
   so without them a headless agent may be unable to edit files.
 
-| Host | Invocation | Session captured | Evidence |
-|---|---|---|---|
-| Claude Code | `claude -p <prompt> --output-format json --session-id <uuid>` | The saved transcript `~/.claude/projects/<slug>/<uuid>.jsonl` and its subagent transcripts, read as `claude`. It is found by session id, wherever the agent worked. | Flags from `claude --help` (2.1.345). One live run in December 2026 captured a transcript that `session.py` read without gaps; that run predates the neutral workspace, which is tested against a stand-in executable only. |
-| Codex | `codex exec --json --skip-git-repo-check <prompt>` | Stdout, read as `exec` | Flags from `codex exec --help` (codex-cli 0.177.1). Tested against a stand-in executable only: no live run. |
-| Copilot CLI | `copilot -p <prompt> --output-format json --session-id <uuid>` | The saved event log `<COPILOT_HOME>/session-state/<uuid>/events.jsonl` (`--copilot-home`; default `$COPILOT_HOME`, else `~/.copilot`), else the same records from stdout, read as `copilot`. Records in neither is a gap and no session. | Documented: flags from `copilot --help`, the log location from `copilot help config` (1.0.125). Run in December 2026: through this adapter, the CLI in its documented offline mode against a stand-in model endpoint saved a log under the given id that `session.py` read without gaps, and without credentials it saved none and the adapter recorded the gap. No run with a hosted model. |
+| Host | Invocation | Configuration home | `--skill` installs to | Session captured |
+|---|---|---|---|---|
+| Claude Code | `claude -p <prompt> --output-format json --session-id <uuid>` | `CLAUDE_CONFIG_DIR=<home>/.claude` | `<home>/.claude/skills/<name>` | The saved transcript `<config>/projects/<slug>/<uuid>.jsonl` and its subagent transcripts, read as `claude`. It is found by session id, wherever the agent worked. None found is a gap and no session. |
+| Codex | `codex exec --json --skip-git-repo-check <prompt>` | `CODEX_HOME=<home>/.codex` | `<home>/.agents/skills/<name>` | Stdout, read as `exec`. The saved rollout `<config>/sessions/**/rollout-*-<thread id>.jsonl`, when found by the thread id the stream opens with, is copied to `rollout.jsonl` (`capture.saved_session`, read as `rollout`) and is what tokens and working time are taken from. |
+| Copilot CLI | `copilot -p <prompt> --output-format json --session-id <uuid>` | `COPILOT_HOME=<home>/.copilot` | `<home>/.copilot/skills/<name>` | The saved event log `<config>/session-state/<uuid>/events.jsonl`, else the same records from stdout, read as `copilot`. Records in neither is a gap and no session. Only the saved log carries token counts. |
 
-The transcript location and record shapes are what was observed, not a promised
-host interface. Check a host's current `--help` when a run fails to start. The
-neutral workspace, the revealing-path refusal, the version and fixture digest,
-the attempt directories and the `unusable` marks are tested against stand-in
-executables. The Copilot runs above went through them with the real CLI, but with
-a stand-in endpoint answering in place of a model: no live agent run has
-exercised them on any host.
+With `--keep-home`, `<config>` is the host's variable in your environment, else
+its default under your home.
+
+#### Evidence
+
+Three kinds, kept apart. All runs were in December 2026.
+
+**Documented by the vendor.** The invocation flags (each CLI's `--help`: Claude
+Code 2.1.347, codex-cli 0.177.1, Copilot CLI 1.0.125). The configuration
+variables `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `COPILOT_HOME`, and the user-level
+skill locations. The login variables in the authentication table. Codex's
+`auth.json` is the file-stored login the CLI names under `CODEX_HOME`; the vendor
+page on copying it could not be re-read for this work. No login variable or file
+was exercised here.
+
+**Observed with a stand-in model.** The real CLI, run through this adapter with a
+clean home and the environment list, against a local endpoint answering in place
+of a model, with no route to the network and no credentials:
+
+- Codex (codex-cli 0.177.1). A skill given with `--skill` was listed in the
+  request sent to the model and absent without it. By default the listing gives
+  each skill's **name and file path, no description**; `--disable
+  omit_skill_descriptions` after `--` adds descriptions. A skill body is not sent.
+  A new home still lists the skills Codex bundles (`imagegen`, `openai-docs`,
+  `skill-creator`, `skill-installer`), so the no-skill arm on Codex has those.
+  Codex read user skills from `$HOME/.agents/skills` and from `$CODEX_HOME/skills`.
+  The saved rollout was found by thread id and `session.py` read both it and the
+  stream without warnings; tokens and working time came from the rollout. The
+  temporary-directory behaviour above was seen here.
+- Copilot CLI (1.0.125, in its documented offline mode). A skill given with
+  `--skill` was listed in the system message with its **name, description and
+  location**, and absent without it; the body is not sent. One built-in skill
+  (`customize-cloud-agent`) is listed in a new home. The saved event log carried
+  per-call usage records and `session.py` read it without gaps.
+
+**Observed with a hosted model.** Claude Code 2.1.347, three short runs through
+this adapter with a clean home, the environment list and a neutral workspace:
+with no `--skill` the agent listed only Claude Code's built-in skills, and
+user-level skills installed for the operator did not appear; with `--skill` the
+skill was listed, and its name and description (not its body) were in the
+transcript's skill listing; asked for work the skill covers, the agent called the
+`Skill` tool for it and followed the body. In all three the tokens summed from
+the transcript equalled the total Claude Code printed. The machine these ran on
+authenticates Claude Code outside both the environment and the home, so the login
+variables in the table were not what authenticated them.
+
+**Not observed.** A hosted-model run on Codex or Copilot CLI. Any login variable
+or `--credential-file` authenticating a real account from a clean home. A run
+that spawned sub-agents, on any host. Windows.
+
+The clean home, the environment list, the skill installs, every refusal, the
+fixture precedence, the neutral paths, the version and fixture digest, the
+attempt directories, the `unusable` marks and the cost fields are tested against
+stand-in executables and synthetic records. Session locations and record shapes
+are what was observed, not a promised host interface: check a host's current
+`--help` when a run fails to start.
 
 ## Observation
 

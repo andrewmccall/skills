@@ -305,6 +305,230 @@ class SessionTests(unittest.TestCase):
             self.assertEqual(json.loads((output / 'evidence.json').read_text())['sources'][0]['format'], 'copilot')
             self.assertEqual(json.loads((output / 'observation.json').read_text())['models'], ['model-a', 'model-b'])
 
+    CASE = {'id': 'case', 'outcome_criteria': []}
+
+    def stamped(self, second, row):
+        """A record at a number of seconds into a synthetic session."""
+        return {'timestamp': f'2026-12-01T00:{second // 60:02d}:{second % 60:02d}.000Z', **row}
+
+    def claude_usage_fixture(self, temp, reported=9750):
+        """A synthetic Claude Code transcript with usage and timestamps in the shape observed in December 2026, and a subagent run."""
+        use = {'input_tokens': 10, 'cache_creation_input_tokens': 200, 'cache_read_input_tokens': 3000, 'output_tokens': 40,
+               'output_tokens_details': {'thinking_tokens': 5}}
+
+        def said(second, uuid, message_id, content, **more):
+            return self.stamped(second, {'type': 'assistant', 'uuid': uuid, 'sessionId': 'abc', **more,
+                                         'message': {'id': message_id, 'role': 'assistant', 'model': 'model-x', 'usage': use, 'content': content}})
+
+        def asked(second, uuid, content, **more):
+            return self.stamped(second, {'type': 'user', 'uuid': uuid, 'sessionId': 'abc', **more, 'message': {'role': 'user', 'content': content}})
+        path, child = Path(temp) / 'abc.jsonl', Path(temp) / 'abc/subagents/agent-child.jsonl'
+        self.write(path, [
+            asked(0, 'u1', 'Fix the queue'),
+            said(10, 'a1', 'msg_1', [{'type': 'text', 'text': 'Reading'}]),
+            said(12, 'a2', 'msg_1', [{'type': 'tool_use', 'id': 't1', 'name': 'Read', 'input': {'file_path': 'queue.py'}}]),  # one response, two records
+            asked(20, 'u2', [{'type': 'tool_result', 'tool_use_id': 't1', 'content': 'retries = 0'}]),
+            self.stamped(25, {'type': 'attachment', 'attachment': {'type': 'queued_command', 'commandMode': 'prompt', 'prompt': 'Also the tests'}}),
+            said(30, 'a3', 'msg_2', [{'type': 'text', 'text': 'Fixed'}]),
+            self.stamped(31, {'type': 'assistant', 'uuid': 'a4', 'sessionId': 'abc',
+                              'message': {'id': 'x', 'role': 'assistant', 'model': '<synthetic>', 'usage': {'input_tokens': 7, 'output_tokens': 7},
+                                          'content': [{'type': 'text', 'text': 'A notice the harness wrote'}]}}),
+            asked(631, 'u3', 'Also the tests'),  # ten minutes later
+            said(641, 'a5', 'msg_3', [{'type': 'text', 'text': 'Done'}]),
+            self.stamped(700, {'type': 'cost-state', 'sessionId': 'abc', 'totalCostUSD': 0.5, 'totalAPIDuration': 12000,
+                               'modelUsage': {'model-x': {'inputTokens': 30, 'cacheReadInputTokens': 9000, 'cacheCreationInputTokens': 600,
+                                                          'outputTokens': reported - 9630}}}),
+        ])
+        child.parent.mkdir(parents=True)
+        self.write(child, [asked(13, 'k1', 'Research the queue', isSidechain=True, agentId='child'),
+                           said(18, 'k2', 'msg_k', [{'type': 'text', 'text': 'Found'}], isSidechain=True, agentId='child')])
+        return path, child
+
+    def test_claude_tokens_are_counted_once_a_response_and_idle_time_is_left_out(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path, child = self.claude_usage_fixture(temp)
+            source = session.extract(path, 'claude')
+            self.assertEqual(source['usage'], {'input_tokens': 9630, 'cached_input_tokens': 9000, 'cache_write_input_tokens': 600, 'output_tokens': 120,
+                                               'reasoning_output_tokens': 15, 'total_tokens': 9750, 'requests': 3,
+                                               'basis': 'usage on assistant records, one per message id'})
+            self.assertEqual(source['reported'], {'usd': 0.5, 'api_seconds': 12.0, 'total_tokens': 9750, 'models': ['model-x']})
+            self.assertEqual(source['timing'], {'working_seconds': 41.0, 'spans': 2, 'elapsed_seconds': 700.0},
+                             'prompt to last agent record, twice: the ten minutes between are the human, and a queued prompt opens no span')
+            self.assertNotIn('child', source)
+            side = session.extract(child, 'claude')
+            self.assertEqual((side['child'], side['usage']['total_tokens'], side['reported']), (True, 3250, None))
+            packet, observation = session.prepare([path], 'claude', self.CASE, 'run')
+            self.assertEqual((packet['usage']['tokens'], packet['usage']['detail']['total_tokens']), (None, 9750))
+            self.assertEqual(packet['usage']['notes'], ['Tokens are left out: 1 child session(s) are not extracted'])
+            self.assertEqual(observation['cost'], {'wall_minutes': 0.683}, 'a part of the task is not its token count')
+            packet, observation = session.prepare([path, child], 'claude', self.CASE, 'run')
+            self.assertEqual(observation['cost'], {'tokens': 13000, 'wall_minutes': 0.683}, 'the child adds tokens; its time overlaps the parent')
+            self.assertEqual(packet['usage']['detail'], {'input_tokens': 12840, 'cached_input_tokens': 12000, 'cache_write_input_tokens': 800,
+                                                         'output_tokens': 160, 'reasoning_output_tokens': 20, 'total_tokens': 13000})
+            self.assertEqual(packet['usage']['reported'], [{'source': str(path.resolve()), **source['reported']}])
+            self.assertEqual((packet['usage']['notes'], packet['usage']['definitions']), ([], session.DEFINITIONS))
+            self.assertEqual(evaluate.score({'schema_version': 1, 'scenarios': [{'id': 'case', 'prompt': 'p', 'outcome_criteria': ['done']}]}, None,
+                                            [{**observation, 'outcome': {}}])['summary']['tokens_observed'], 1, 'the prefilled cost is valid')
+
+    def test_host_total_that_differs_from_the_records_is_noted_not_substituted(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path, _ = self.claude_usage_fixture(temp, reported=9999)
+            (Path(temp) / 'abc/subagents/agent-child.jsonl').unlink()
+            packet, observation = session.prepare([path], 'claude', self.CASE, 'run')
+            self.assertEqual(observation['cost']['tokens'], 9750)
+            self.assertEqual(packet['usage']['notes'], [f'The host reports 9999 tokens for {path.resolve()}; its records sum to 9750'])
+
+    def test_sources_without_usage_or_timestamps_leave_the_cost_out(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path, _ = self.claude_fixture(temp)  # one timestamp throughout, no usage
+            (Path(temp) / 'abc/subagents/agent-child.jsonl').unlink()
+            packet, observation = session.prepare([path], 'claude', self.CASE, 'run')
+            self.assertEqual((observation['cost'], packet['usage']['tokens'], packet['usage']['detail']), ({'wall_minutes': 0.0}, None, None))
+            self.assertEqual(packet['usage']['notes'], [f'No token usage in {path.resolve()}'])
+            bare = Path(temp) / 'bare.jsonl'
+            self.write(bare, [{'type': 'user', 'uuid': 'u', 'sessionId': 'b', 'message': {'role': 'user', 'content': 'Hello'}}])
+            packet, observation = session.prepare([bare], 'claude', self.CASE, 'run')
+            self.assertEqual(observation['cost'], {})
+            self.assertEqual(packet['usage']['notes'], [f'No token usage in {bare.resolve()}', f'No usable timestamps in {bare.resolve()}'])
+            (Path(temp) / 'counted').mkdir()
+            counted, child = self.claude_usage_fixture(Path(temp) / 'counted')
+            both, observation = session.prepare([counted, child, bare], 'claude', self.CASE, 'run')
+            self.assertEqual(observation['cost'], {}, 'one source without the figure withholds the sum')
+            self.assertEqual(both['usage']['detail']['total_tokens'], 13000, 'what was counted stays in the evidence')
+
+    def test_copilot_usage_records_shutdown_totals_and_working_time(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path, rows = Path(temp) / 'events.jsonl', []
+
+            def record(second, kind, data, **more):
+                rows.append(self.stamped(second, {'type': kind, 'data': data, 'id': f'e{len(rows)}', 'parentId': f'e{len(rows) - 1}', **more}))
+
+            def used(second, identity):
+                record(second, 'session.usage_record', {'usage': {'model': 'model-b', 'accounting': {'usageId': identity}, 'inputTokens': 1200,
+                                                                  'outputTokens': 40, 'cacheReadTokens': 800, 'cacheWriteTokens': 0,
+                                                                  'reasoningTokens': 16, 'cost': 1, 'duration': 900}})
+            record(0, 'session.start', {'sessionId': 'sid-1', 'selectedModel': 'model-b', 'context': {'cwd': temp}})
+            record(2, 'user.message', {'content': 'Fix the queue'})
+            record(2, 'assistant.turn_start', {'turnId': '0'})
+            used(5, 'call-a')
+            used(5, 'call-a')  # the same call recorded twice counts once
+            record(5, 'assistant.message', {'messageId': 'm1', 'model': 'model-b', 'content': 'Fixed', 'toolRequests': []})
+            record(6, 'user.message', {'content': 'A notice', 'source': 'system'})  # written by the harness: not a prompt
+            record(300, 'user.message', {'content': 'Also the tests'})
+            used(304, 'call-b')
+            record(304, 'assistant.message', {'messageId': 'm2', 'model': 'model-b', 'content': 'Done', 'toolRequests': []})
+            record(305, 'session.shutdown', {'shutdownType': 'routine', 'totalNanoAiu': 1500000000, 'totalPremiumRequests': 2, 'totalApiDurationMs': 7000,
+                                             'accountingSnapshot': {'aiCreditsStatus': 'unavailable'},
+                                             'modelMetrics': {'model-b': {'usage': {'inputTokens': 2400, 'outputTokens': 80, 'cacheReadTokens': 1600}}},
+                                             'agentMetrics': {'main': {}, 'explore': {}}})
+            self.write(path, rows)
+            source = session.extract(path, 'copilot')
+            self.assertEqual(source['usage'], {'input_tokens': 2400, 'cached_input_tokens': 1600, 'cache_write_input_tokens': 0, 'output_tokens': 80,
+                                               'reasoning_output_tokens': 32, 'total_tokens': 2480, 'requests': 2,
+                                               'basis': 'session.usage_record records, one per model call'})
+            self.assertEqual(source['reported'], {'ai_credits': 1.5, 'premium_requests': 2, 'api_seconds': 7.0, 'ai_credits_status': 'unavailable',
+                                                  'total_tokens': 2480, 'agents': ['explore', 'main']})
+            self.assertEqual(source['timing'], {'working_seconds': 7.0, 'spans': 2, 'elapsed_seconds': 305.0})
+            _, observation = session.prepare([path], 'copilot', self.CASE, 'run')
+            self.assertEqual(observation['cost'], {'tokens': 2480, 'wall_minutes': 0.117})
+            printed = Path(temp) / 'stdout.jsonl'  # what `copilot -p --output-format json` prints: no usage records
+            self.write(printed, [row for row in rows if row['type'] in {'user.message', 'assistant.message'}]
+                       + [self.stamped(306, {'type': 'result', 'sessionId': 'sid-1', 'exitCode': 0,
+                                             'usage': {'premiumRequests': 2, 'totalApiDurationMs': 7000, 'sessionDurationMs': 306000}})])
+            packet, observation = session.prepare([printed], 'copilot', self.CASE, 'run')
+            self.assertEqual(observation['cost'], {'wall_minutes': 0.117})
+            self.assertEqual(packet['usage']['reported'], [{'source': str(printed.resolve()), 'premium_requests': 2, 'api_seconds': 7.0, 'session_seconds': 306.0}])
+            self.assertEqual(packet['usage']['notes'], [f'No token usage in {printed.resolve()}'])
+
+    def rollout_usage_fixture(self, path, thread='thread-1', records=True, **meta):
+        """A synthetic Codex rollout with usage and timestamps in the shape codex-cli wrote in December 2026."""
+        use = {'input_tokens': 1200, 'cached_input_tokens': 800, 'cache_write_input_tokens': 0, 'output_tokens': 40, 'reasoning_output_tokens': 16}
+
+        def row(second, kind, **payload):
+            return self.stamped(second, {'type': kind, 'payload': payload})
+
+        def message(second, role, text, **more):
+            return row(second, 'response_item', type='message', role=role, **more,
+                       content=[{'type': 'input_text' if role == 'user' else 'output_text', 'text': text}])
+
+        def turn(start, answer, number):
+            total = {**{field: count * number for field, count in use.items()}, 'total_tokens': 1240 * number}
+            return [row(start, 'event_msg', type='task_started'), row(start, 'turn_context', model='model-c'),
+                    message(start, 'user', f'Prompt {number}'),
+                    row(start + 4, 'response_item', type='function_call', call_id=f'c{number}', name='shell', arguments='{}'),
+                    row(start + 5, 'response_item', type='function_call_output', call_id=f'c{number}', output='ok'),
+                    message(start + 9, 'assistant', answer, phase='final_answer'),
+                    *([row(start + 9, 'token_usage_record', response_id=f'r{number}', usage={**use, 'total_tokens': 1240},
+                           thread_token_usage=total)] if records else []),
+                    row(start + 9, 'event_msg', type='token_count', info={'total_token_usage': total, 'last_token_usage': use}),
+                    row(start + 9, 'event_msg', type='task_complete', duration_ms=9000)]
+        self.write(path, [row(0, 'session_meta', **{'id': thread, 'source': 'exec', 'thread_source': 'user', **meta}), *turn(0, 'Fixed', 1),
+                          row(400, 'world_state', note='written while idle'), *turn(600, 'Done', 2)])
+        return path
+
+    def test_rollout_tokens_per_response_with_the_running_total_as_fallback(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = session.extract(self.rollout_usage_fixture(Path(temp) / 'rollout.jsonl'), 'rollout')
+            self.assertEqual(source['warnings'], [])
+            self.assertEqual(source['usage'], {'input_tokens': 2400, 'cached_input_tokens': 1600, 'cache_write_input_tokens': 0, 'output_tokens': 80,
+                                               'reasoning_output_tokens': 32, 'total_tokens': 2480, 'requests': 2,
+                                               'basis': 'token_usage_record records, one per model response'})
+            self.assertEqual(source['reported'], {'total_tokens': 2480, 'turn_seconds': 18.0})
+            self.assertEqual(source['timing'], {'working_seconds': 18.0, 'spans': 2, 'elapsed_seconds': 609.0},
+                             'records written with a prompt, or while nothing ran, are not the agent working')
+            self.assertNotIn('child', source)
+            older = session.extract(self.rollout_usage_fixture(Path(temp) / 'older.jsonl', records=False), 'rollout')
+            self.assertEqual((older['usage']['total_tokens'], older['usage']['running_total'], older['usage']['thread']), (2480, True, 'thread-1'))
+            self.assertEqual(older['usage']['basis'], 'the last token_count running total')
+            self.assertNotIn('requests', older['usage'])
+            for number, meta in enumerate([{'thread_source': 'subagent'}, {'source': {'subagent': {'thread_spawn': {'depth': 1}}}}]):
+                child = session.extract(self.rollout_usage_fixture(Path(temp) / f'child-{number}.jsonl', **meta), 'rollout')
+                self.assertTrue(child['child'], meta)
+            parent, child = Path(temp) / 'rollout.jsonl', Path(temp) / 'child-0.jsonl'
+            _, observation = session.prepare([parent, child], 'rollout', self.CASE, 'run')
+            self.assertEqual(observation['cost'], {'tokens': 4960, 'wall_minutes': 0.3})
+
+    def test_exec_usage_is_a_running_total_counted_once_a_thread(self):
+        with tempfile.TemporaryDirectory() as temp:
+            use = {'input_tokens': 1200, 'cached_input_tokens': 800, 'output_tokens': 40, 'reasoning_output_tokens': 16}
+
+            def stream(name, thread, turns):
+                path = Path(temp) / name
+                self.write(path, [{'type': 'thread.started', 'thread_id': thread},
+                                  {'type': 'item.completed', 'item': {'id': 'e', 'type': 'error', 'message': 'A notice that did not end the turn'}},
+                                  {'type': 'item.completed', 'item': {'id': 'm', 'type': 'agent_message', 'text': 'Done'}},
+                                  {'type': 'turn.completed', 'usage': {field: count * turns for field, count in use.items()}}])
+                return path
+            first, resumed, other = stream('first.jsonl', 't1', 1), stream('resumed.jsonl', 't1', 2), stream('other.jsonl', 't2', 1)
+            source = session.extract(first, 'exec')
+            self.assertEqual(source['warnings'], [])
+            self.assertEqual((source['events'][1]['item_type'], source['events'][1]['message']), ('error', 'A notice that did not end the turn'))
+            self.assertEqual(source['usage'], {'input_tokens': 1200, 'cached_input_tokens': 800, 'cache_write_input_tokens': 0, 'output_tokens': 40,
+                                               'reasoning_output_tokens': 16, 'total_tokens': 1240, 'running_total': True, 'thread': 't1',
+                                               'basis': 'the last turn.completed usage, a running total for the thread'})
+            self.assertEqual((source['timing'], source['reported']), (None, None), 'the stream carries no timestamps')
+            packet, observation = session.prepare([first, resumed, other], 'exec', self.CASE, 'run')
+            self.assertEqual(observation['cost'], {'tokens': 2480 + 1240}, 'the resumed run already holds the first; the other thread adds')
+            self.assertIsNone(packet['usage']['working_minutes'])
+            self.assertEqual(len([note for note in packet['usage']['notes'] if 'running total' in note]), 3)
+            self.assertEqual(len([note for note in packet['usage']['notes'] if 'No usable timestamps' in note]), 3)
+
+    def test_cli_writes_usage_to_the_evidence_and_prefills_the_cost(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = self.rollout_usage_fixture(root / 'rollout.jsonl')
+            suite = root / 'suite.json'
+            suite.write_text(json.dumps({'schema_version': 1, 'scenarios': [{'id': 'case', 'prompt': 'p', 'outcome_criteria': ['done']}]}))
+            result = subprocess.run([sys.executable, str(BASE / 'session.py'), '--session', str(path), '--format', 'rollout', '--suite', str(suite),
+                                     '--case-id', 'case', '--label', 'run', '--profile', 'none', '--output', str(root / 'out')], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            evidence = json.loads((root / 'out/evidence.json').read_text())
+            self.assertEqual((evidence['usage']['tokens'], evidence['usage']['working_minutes']), (2480, 0.3))
+            self.assertEqual(sorted(evidence['usage']['definitions']), ['tokens', 'working_minutes'])
+            self.assertEqual(evidence['sources'][0]['usage']['requests'], 2)
+            observation = json.loads((root / 'out/observation.json').read_text())
+            self.assertEqual(observation['cost'], {'tokens': 2480, 'wall_minutes': 0.3})
+
     def test_claude_rejects_invalid_message_shape(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / 'bad.jsonl'
