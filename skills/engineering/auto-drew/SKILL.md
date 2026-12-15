@@ -163,7 +163,7 @@ decision or check.
   instruction a second time. Make it a lint, flag, runtime check or script
   instead.
 - **Leave No Residue** (`references/leave-no-residue.md`): about to add a
-  file, rule or doc, or before a handoff. Keep what a reader needs; remove what
+  file, rule or doc, or at a handoff. Keep what a reader needs; remove what
   you created.
 
 ## Agents
@@ -238,8 +238,8 @@ flags. Without it, keep the Markdown and say retained history is incomplete.
 ## Waiting
 
 Wait once per phase: one background command with a deadline, then end your
-turn. Before any wait, commit work in progress and write long-run output to
-the task folder.
+turn. Before any wait, commit work in progress and write long-run output,
+uncommitted, to the task folder.
 
 ## Completion
 

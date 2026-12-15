@@ -18,6 +18,13 @@ checkout's project id. `--residue --project <checkout> [--todo <TODO>]` instead
 lists leftover worktrees, branches, untracked files outside the TODO's folder
 and stashes; it removes nothing.
 
+Both modes report the project's store under `store`: its size and the finished
+tasks (every TODO box ticked) that no agent-eval score report covers. Nothing
+in it expires. At 10 such tasks, or above 500 MB (`--warn-unevaluated`,
+`--warn-mb`), they print one note suggesting an agent-eval review; after it,
+agent-eval's `store.py cleanup` lists what the review no longer needs, deleted
+only once the owner agrees.
+
 Use the host's saved session as the detailed activity record: a Codex rollout or
 `codex exec --json` stream, a Claude Code transcript under
 `~/.claude/projects/<project-slug>/<session-id>.jsonl`, or a Copilot CLI event

@@ -31,6 +31,7 @@ means a refusal before anything ran.
 | Upstream lock | Compares `--lock` with the last cycle's copy | The ablation of each touched skill; a draft proposal per skill |
 | Ledger | Reads the ledger: open proposals, verdicts since the last cycle | Any registration |
 | Proposer packet | `propose.py pack`, only with `--proposer-packet` | |
+| Store pile-up | `store.py usage --json`: size and unevaluated tasks per project | A review of the unevaluated tasks; `store.py cleanup` after it |
 
 Options:
 
@@ -58,6 +59,9 @@ Options:
   suite under `<store>/splits/`. With no recorded split it is skipped: the cycle
   never treats every case as train on the owner's behalf. When `propose.py` is
   not installed beside `cycle.py`, the digest says so.
+- `--warn-unevaluated N` (10) and `--warn-mb MB` (500): a project of the store
+  has piled up when N or more of its tasks have no score report, or it holds
+  more than MB megabytes. Both are conservative defaults; no source sets them.
 
 Commands the cycle runs get the caller's environment without `GH_TOKEN` and
 `GITHUB_TOKEN`. A probe goes through the [reference adapter](scoring.md#reference-adapter),
@@ -86,7 +90,8 @@ is kept in `logs/` beside the digest.
     "triggers": {"status": "ran", "changed": [], "screen": {}, "probes": [{"skill": "…", "status": "listed", "launches": 6}]},
     "upstream": {"status": "changed", "changes": [{"source": "…", "skill": "…", "change": "changed", "draft_proposal": "…"}]},
     "ledger": {"status": "ran", "open": [], "decided_since": []},
-    "proposer": {"status": "off"}
+    "proposer": {"status": "off"},
+    "store": {"status": "reminder", "piled_up": ["…"], "projects": [{"id": "…", "bytes": 0, "tasks": 12, "unevaluated": 10, "removable_bytes": 0, "pile_up": true, "reasons": ["…"]}]}
   },
   "commands": [{"step": "sessions", "argv": ["…"], "ran": true, "returncode": 0, "launches": 0, "log": "…"}]
 }
@@ -101,6 +106,45 @@ The cycle's state, `<store>/cycles/state.json`, records when it last ran, the
 file digests of the skills it watched and a copy of the lock. It is written only
 after a `weekly` that finished. Digests, logs and state are readable by their
 owner only: they name private session paths.
+
+### Store pile-up and cleanup
+
+Nothing in the store expires. [store.py](../scripts/store.py) says what it holds
+and, after a review, what can go:
+
+```sh
+python3 /installed/agent-eval/scripts/store.py [--store S] [--ledger L] usage [--json] [--warn-unevaluated N] [--warn-mb MB]
+python3 /installed/agent-eval/scripts/store.py [--store S] [--ledger L] cleanup [--project ID | --task ID/TASK] [--json] [--delete]
+```
+
+`usage` reads only. Per project and task it gives the size, whether the task is
+evaluated (a `score.json` or `<label>-score.json` is under it) and its bulky
+items, each marked removable or not. `proposals/`, `ablations/` and `cases/`
+are reported as groups, not tasks. When a project has piled up, suggest a review
+of its unevaluated tasks to the owner; nothing is removed for being old.
+
+`cleanup` lists what the store no longer needs and deletes only with `--delete`,
+after the owner has seen the list and agreed. An item is listed only when
+a score report in the store cites the run it belongs to (its observation's
+`provenance`) and no unscored review still cites it, or when the ledger holds a
+verdict for the experiment that made it:
+
+- an adapter run's captures: `workspace/`, `home/`, `session.jsonl`,
+  `session/`, `rollout.jsonl`, `stdout.txt` and `stderr.txt`;
+- a session copy in the store that a scored review names as its source;
+- a blind `packet/`, once `unpack` has copied out every judged observation in it
+  and every restored run is scored;
+- a proposer packet's `base/` and `agent/` copies and its run captures, once the
+  ledger holds a verdict for its `proposal.json`; an ablation arm's `without/`
+  copy and run captures once its proposal has one, and the shared `with/` copy
+  once every arm has.
+
+It never lists score reports, `report.md`, `review.md`, observations,
+`evidence.json`, proposals, `probes.json`, `key.json`, the ledger, the session
+index, TODO snapshots or `history.jsonl`. It refuses a `--project` or `--task`
+outside the store, and never follows a symlink: one inside the store is removed
+as a link, one that leaves the store is refused. Exit status 1 means some item
+was refused.
 
 ### Record a merge for the rework rescore
 

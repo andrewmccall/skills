@@ -328,6 +328,36 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(launched[0][-3:], ['--', '--max-budget-usd', '0.30'])
         self.assertIn('--host', launched[0])
 
+    def test_store_pile_up_section_reuses_store_usage_and_deletes_nothing(self):
+        project = self.root / 'project'
+        self.task('scored', project)
+        for name in ('open-1', 'open-2'):
+            (self.store / 'project-1234' / name).mkdir(parents=True)
+            (self.store / 'project-1234' / name / 'history.jsonl').write_text('{}\n')
+        before = tree(self.store)
+        digest = cycle.weekly(self.args('--warn-unevaluated', '2'))
+        section = digest['sections']['store']
+        self.assertEqual(section['status'], 'reminder')
+        self.assertEqual(section['piled_up'], ['project-1234'])
+        self.assertEqual(section['projects'][0]['tasks'], 3)
+        self.assertEqual(section['projects'][0]['unevaluated'], 2)
+        self.assertIn('store.py', section['command'])
+        self.assertIn('usage --json', section['command'])
+        self.assertIn('store', [command['step'] for command in digest['commands'] if command['ran']])
+        text = (Path(digest['cycle_dir']) / 'digest.md').read_text()
+        self.assertIn('## Store pile-up', text)
+        self.assertIn('2 tasks have no evaluation', text)
+        self.assertIn('suggest an agent-eval review', text)
+        self.assertEqual({k: v for k, v in tree(self.store).items() if not k.startswith('cycles')}, before)
+        # Below the threshold the section is quiet; in a plan it is only planned.
+        quiet = cycle.weekly(self.args('--warn-unevaluated', '3', now=NOW + datetime.timedelta(days=7)))
+        self.assertEqual((quiet['sections']['store']['status'], quiet['sections']['store']['piled_up']), ('ok', []))
+        plan = cycle.weekly(self.args(command='plan'), execute=Stub())
+        self.assertEqual(plan['sections']['store']['status'], 'planned')
+        code, _, err = self.run_cli('--profile', 'none', '--store', str(self.store), 'weekly', '--warn-mb', '0')
+        self.assertEqual(code, 2)
+        self.assertIn('positive', err)
+
     def test_children_never_get_github_tokens(self):
         stub = Stub()
         runner = cycle.Runner(self.root / 'cycle', False, stub, {'GH_TOKEN': 'x', 'GITHUB_TOKEN': 'y', 'PATH': '/bin'})

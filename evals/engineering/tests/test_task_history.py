@@ -227,7 +227,7 @@ def git(*args, cwd=None):
 
 
 class StoreHygieneTests(unittest.TestCase):
-    """The store is private, the TODO's exposure to commits is reported, and --residue only lists."""
+    """The store is private and reports its pile-up, the TODO's Git state is reported quietly, and --residue only lists."""
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -264,27 +264,80 @@ class StoreHygieneTests(unittest.TestCase):
         self.checkpoint()
         self.assertEqual(mode(history), '0o600')
 
-    def test_todo_exposure_is_reported_and_never_fails_the_checkpoint(self):
-        result = self.cli('--todo', self.todo, '--session', self.raw, '--format', 'exec', '--project', self.repo,
-                          '--task-id', 'behaviour', '--reason', 'Slice', '--store', self.store)
+    def test_todo_state_is_reported_without_a_warning(self):
+        """Task state may be committed with the work: evaluations read it from branches. No note discourages it."""
+        args = ('--todo', self.todo, '--session', self.raw, '--format', 'exec', '--project', self.repo,
+                '--task-id', 'behaviour', '--reason', 'Slice', '--store', self.store)
+        result = self.cli(*args)
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, '')
         self.assertEqual({k: v for k, v in json.loads(result.stdout).items() if k.startswith('todo_')},
                          {'todo_tracked': False, 'todo_ignored': False})
-        self.assertIn('not ignored by Git', result.stderr)
         (self.repo / '.gitignore').write_text('.engineering/\n')
         self.assertEqual({k: v for k, v in self.checkpoint().items() if k.startswith('todo_')},
                          {'todo_tracked': False, 'todo_ignored': True})
         git('-C', self.repo, 'add', '-f', self.todo)
-        result = self.cli('--todo', self.todo, '--session', self.raw, '--format', 'exec', '--project', self.repo,
-                          '--task-id', 'behaviour', '--reason', 'Slice', '--store', self.store)
+        result = self.cli(*args)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(json.loads(result.stdout)['todo_tracked'])
-        self.assertIn('tracked by Git', result.stderr)
+        self.assertEqual(result.stderr, '')
         outside = self.root / 'loose'
         outside.mkdir()
         (outside / 'TODO.md').write_text('# Task: behaviour\n')
         loose = task.checkpoint(outside / 'TODO.md', self.raw, 'exec', outside, 'behaviour', 'Slice', self.root / 'other')
         self.assertEqual((loose['todo_tracked'], loose['todo_ignored']), (None, None))
+
+    def finished_task(self, task_id, done=True, scored=False):
+        folder = self.repo / '.engineering/tasks' / task_id
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / 'TODO.md').write_text(f'# Task: {task_id}\n\n- [{"x" if done else " "}] Slice\n')
+        result = task.checkpoint(folder / 'TODO.md', self.raw, 'exec', self.repo, task_id, 'Slice', self.store)
+        if scored:
+            review = Path(result['history']).parent / 'review-20261201T000000Z'
+            review.mkdir()
+            (review / 'score.json').write_text('{"cases": []}')
+        return result
+
+    def test_store_pile_up_counts_finished_unevaluated_tasks(self):
+        self.finished_task('done-one')
+        self.finished_task('still-open', done=False)
+        self.finished_task('reviewed', scored=True)
+        usage = self.finished_task('done-two')['store']
+        self.assertEqual(usage['tasks'], 4)
+        self.assertEqual(sorted(usage['unevaluated_finished']), ['done-one', 'done-two'])
+        self.assertEqual(usage['thresholds'], {'unevaluated_finished': 10, 'megabytes': 500})
+        self.assertFalse(usage['pile_up'])
+        self.assertEqual(usage['directory'], str(task.project_directory(self.repo, self.store)))
+        self.assertGreater(usage['bytes'], 0)
+        args = ('--todo', self.todo, '--session', self.raw, '--format', 'exec', '--project', self.repo,
+                '--task-id', 'behaviour', '--reason', 'Slice', '--store', self.store)
+        quiet = self.cli(*args, '--warn-unevaluated', '3')
+        self.assertEqual((quiet.returncode, quiet.stderr), (0, ''))
+        self.assertFalse(json.loads(quiet.stdout)['store']['pile_up'])
+        piled = self.cli(*args, '--warn-unevaluated', '2')
+        self.assertEqual(piled.returncode, 0, piled.stderr)
+        self.assertTrue(json.loads(piled.stdout)['store']['pile_up'])
+        self.assertEqual(len(piled.stderr.strip().splitlines()), 1)
+        self.assertIn('2 finished tasks have no evaluation', piled.stderr)
+        self.assertIn('suggest an agent-eval review', piled.stderr)
+        self.assertIn('once they agree', piled.stderr)
+        big = self.cli(*args, '--warn-mb', '0.0001')
+        self.assertEqual(big.returncode, 0, big.stderr)
+        self.assertIn('MB for this project', big.stderr)
+        residue = self.cli('--residue', '--project', self.repo, '--store', self.store, '--warn-unevaluated', '2')
+        self.assertEqual(residue.returncode, 0, residue.stderr)
+        self.assertEqual(json.loads(residue.stdout)['store']['unevaluated_finished_count'], 2)
+        self.assertIn('piled up', residue.stderr)
+        self.assertEqual(self.cli(*args, '--warn-unevaluated', '0').returncode, 2)
+
+    def test_an_unreadable_task_history_never_fails_a_checkpoint(self):
+        self.finished_task('done-one')
+        history = task.task_directory(self.repo, 'done-one', self.store) / 'history.jsonl'
+        history.write_text('not json\n')
+        result = self.checkpoint()
+        self.assertIn('store', result)
+        self.assertFalse(result['store']['pile_up'])
+        self.assertEqual(result['store']['unevaluated_finished'], [])
 
     def residue_fixture(self):
         repo = self.repo

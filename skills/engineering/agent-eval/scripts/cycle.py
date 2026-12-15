@@ -4,7 +4,8 @@ ends in proposals for the owner, never in a change.
 
 weekly          Lists new unreviewed sessions for the owner to pick, rescores rework where the owner recorded a merge,
                 reads saturation and the ledger, reminds about judge probes, screens changed skills for cost, lists
-                upstream lock changes with their ablation, and writes <store>/cycles/<date>/digest.md and digest.json.
+                upstream lock changes with their ablation, reports where the store has piled up, and writes
+                <store>/cycles/<date>/digest.md and digest.json.
 plan            What weekly would do, printed; nothing is run or written.
 print-schedule  Prints a cron line, a launchd agent or a systemd user timer that runs weekly; installs nothing.
 
@@ -611,6 +612,34 @@ def proposer_section(runner, args, store, ledger):
             'note': 'A packet for the proposer, not a proposal: nothing is registered or changed.'}
 
 
+# ------------------------------------------------------------------------------------------------------ pile-up
+
+def store_section(runner, store, ledger, warn_unevaluated, warn_mb):
+    """store.py usage: where unevaluated tasks or bytes have piled up. Nothing expires and the cycle deletes nothing."""
+    argv = [*script('store.py'), '--store', store, '--ledger', ledger, 'usage', '--json',
+            '--warn-unevaluated', warn_unevaluated, '--warn-mb', f'{warn_mb:g}']
+    result = runner.run('store', argv)
+    section = {'title': 'Store pile-up', 'command': shown(argv),
+               'note': 'Nothing in the store expires. Where a project has piled up, suggest an agent-eval review of its '
+                       'unevaluated tasks to the owner; after it, `store.py cleanup` lists what the review no longer '
+                       'needs, and deletes it only with --delete once the owner agrees.'}
+    if result is None:
+        return {**section, 'status': 'planned', 'projects': []}
+    code, out = result
+    try:
+        report = json.loads(out) if code == 0 else None
+    except ValueError:
+        report = None
+    if not isinstance(report, dict) or not isinstance(report.get('projects'), list):
+        return {**section, 'status': 'error', 'projects': [], 'error': f'store.py usage exited {code}'}
+    projects = [{'id': p['id'], 'bytes': p['bytes'], 'tasks': len(p['tasks']), 'unevaluated': len(p['unevaluated']),
+                 'removable_bytes': p['removable_bytes'], 'pile_up': p['pile_up'], 'reasons': p['reasons']}
+                for p in report['projects']]
+    return {**section, 'status': 'reminder' if report['piled_up'] else 'ok', 'bytes': report['bytes'],
+            'thresholds': report['thresholds'], 'projects': projects, 'piled_up': report['piled_up'],
+            **({'warning': report['warning']} if report.get('warning') else {})}
+
+
 # --------------------------------------------------------------------------------------------------- the digest
 
 def cycle_directory(store, now):
@@ -755,6 +784,20 @@ def markdown(digest):
     if proposer.get('command'):
         lines += [f"`{proposer['command']}`", '']
 
+    pile = s['store']
+    head(pile)
+    megabytes = lambda value: f'{value / 10 ** 6:.1f} MB'
+    if pile['projects']:
+        lines += [md_table(['Project', 'Size', 'Tasks', 'Unevaluated', 'Removable after review', 'Piled up'],
+                           [[p['id'], megabytes(p['bytes']), p['tasks'], p['unevaluated'], megabytes(p['removable_bytes']),
+                             '; '.join(p['reasons']) or 'no'] for p in pile['projects']]), '']
+    elif pile['status'] in ('ok', 'reminder'):
+        lines += ['The store holds no project.', '']
+    for key in ('error', 'warning'):
+        if pile.get(key):
+            lines += [f"{key.capitalize()}: {pile[key]}", '']
+    lines += [pile['note'], '', f"`{pile['command']}`", '']
+
     lines += ['## Commands', '', md_table(['Step', 'Ran', 'Exit', 'Launches', 'Command'],
                                           [[c['step'], 'yes' if c['ran'] else f"no: {c.get('why_not', '')}",
                                             c.get('returncode'), c['launches'], f"`{shown(c['argv'])}`"]
@@ -791,6 +834,7 @@ def weekly(args, execute=None, environ=None):
     sections['upstream'], lock_snapshot = upstream_section(lock, state, since, runner, store)
     sections['ledger'] = ledger_section(ledger, since)
     sections['proposer'] = proposer_section(runner, args, store, ledger)
+    sections['store'] = store_section(runner, store, ledger, args.warn_unevaluated, args.warn_mb)
     digest = {'schema_version': 1, 'kind': 'agent_eval_cycle', 'cycle': 'weekly', 'dry_run': args.dry_run,
               'started_at': now.isoformat(), 'store': str(store), 'profile': profile.get('name'),
               'since': since.isoformat(), 'since_basis': basis, 'cycle_dir': str(runner.cycle_dir),
@@ -896,6 +940,8 @@ def validate_weekly(args):
         raise ValueError('--max-runs is a positive whole number')
     if args.probe_runs < 1:
         raise ValueError('--probe-runs is a positive whole number')
+    if args.warn_unevaluated < 1 or args.warn_mb <= 0:
+        raise ValueError('--warn-unevaluated and --warn-mb take positive numbers')
     if args.proposer_packet and not (args.proposer_skill and args.proposer_suite):
         raise ValueError('--proposer-packet needs --proposer-skill DIR and --proposer-suite PATH')
     query_files(args.probe_queries)
@@ -943,6 +989,10 @@ def build_parser():
         cycle.add_argument('--proposer-packet', action='store_true', help='Prepare a proposer packet (propose.py pack)')
         cycle.add_argument('--proposer-skill', type=Path, help='The skill the proposer packet is for')
         cycle.add_argument('--proposer-suite', type=Path, help='The suite whose recorded split the packet uses')
+        cycle.add_argument('--warn-unevaluated', type=int, default=sibling('store').WARN_UNEVALUATED, metavar='N',
+                           help='Store pile-up: a project with N or more unevaluated tasks (default 10)')
+        cycle.add_argument('--warn-mb', type=float, default=sibling('store').WARN_MB, metavar='MB',
+                           help='Store pile-up: a project above MB megabytes (default 500)')
     schedule = commands.add_parser('print-schedule', help='Print a schedule entry that runs weekly; installs nothing. '
                                                           'Arguments for weekly go after --')
     schedule.add_argument('--kind', choices=KINDS, required=True)
