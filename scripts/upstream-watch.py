@@ -156,7 +156,7 @@ def flag(blocked, reports, gone):
     renamed = {name: target for name, target in gone if target}
     items += [f'- Routed skill `{name}` is in no upstream source'
               + (f' (renamed upstream to `{renamed[name]}`)' if name in renamed else '')
-              + ': change or remove its route in auto-drew or auto-drew-eval.\n' for name in blocked['missing']]
+              + ': change or remove its route in auto-drew or agent-eval.\n' for name in blocked['missing']]
     items += [f'- Locked skill `{name}` was renamed upstream to `{target}`; check its routes and needs.\n'
               for name, target in gone if target and name in routed and name not in blocked['missing']]
     if not items:

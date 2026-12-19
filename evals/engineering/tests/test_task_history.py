@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -9,7 +10,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 CORE = ROOT / 'skills/engineering/auto-drew'
-EVAL = ROOT / 'skills/engineering/auto-drew-eval'
+EVAL = ROOT / 'skills/engineering/agent-eval'
+SUITES = Path(__file__).resolve().parents[1] / 'suites'
+CATALOGUE = Path(__file__).resolve().parents[3] / 'skills/engineering/auto-drew/eval/catalogue.json'
 sys.path.insert(0, str(EVAL / 'scripts'))
 from session import read_history, prepare, review_directory
 
@@ -71,6 +74,22 @@ class TaskHistoryTests(unittest.TestCase):
         empty.write_text('{"type":"user","message":{"role":"user","content":"Go"}}\n')
         with self.assertRaises(ValueError):
             task.session_identity(empty, 'claude')
+
+    def test_copilot_session_identity_links_and_reloads(self):
+        raw = self.root / 'events.jsonl'
+        raw.write_text('{"type":"session.start","data":{"sessionId":"copilot-id","copilotVersion":"1.0.0"},"id":"a","parentId":null}\n'
+                       '{"type":"user.message","data":{"content":"Go"},"id":"b","parentId":"a"}\n')
+        result = task.checkpoint(self.todo, raw, 'copilot', self.project, 'behaviour', 'Started', self.store)
+        self.assertEqual(result['session_id'], 'copilot-id')
+        self.assertIn('(copilot)', self.todo.read_text())
+        packet, _ = prepare([], None, CASE, 'test', history=read_history(Path(result['history'])))
+        self.assertEqual(packet['sources'][0]['format'], 'copilot')
+        self.assertEqual(packet['gaps'], [])
+        for text in ('{"type":"user.message","data":{"content":"Go"}}\n', '{"type":"session.start","data":{}}\n'):
+            bad = self.root / 'bad.jsonl'
+            bad.write_text(text)
+            with self.assertRaises(ValueError):
+                task.session_identity(bad, 'copilot')
 
     def test_several_tasks_share_session_without_merging_or_clearing_todos(self):
         old = self.checkpoint()
@@ -168,7 +187,7 @@ class TaskHistoryTests(unittest.TestCase):
         self.assertEqual({r['project'] for r in history['records']}, {str(main.resolve())})
         script = EVAL / 'scripts/session.py'
         result = subprocess.run([sys.executable, str(script), '--history', from_main['history'],
-                                 '--case-id', 'queue-walkthrough', '--label', 'review',
+                                 '--suite', str(SUITES / 'scenarios.json'), '--case-id', 'queue-walkthrough', '--label', 'review',
                                  '--store', self.store, '--project', worktree],
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -187,18 +206,253 @@ class TaskHistoryTests(unittest.TestCase):
                      '--reason', 'verified', '--store', self.store)
         self.assertEqual(result.returncode, 0, result.stderr)
         history = Path(json.loads(result.stdout)['history'])
-        args = ['--history', history, '--case-id', 'queue-walkthrough', '--label', 'review', '--store', self.store]
-        result = run('auto-drew-eval/scripts/session.py', *args)
+        args = ['--history', history, '--suite', str(SUITES / 'scenarios.json'), '--case-id', 'queue-walkthrough', '--label', 'review', '--store', self.store]
+        result = run('agent-eval/scripts/session.py', *args)
         self.assertEqual(result.returncode, 0, result.stderr)
         packets = list(history.parent.glob('*/evidence.json'))
         self.assertEqual(len(packets), 1)
         self.assertEqual(json.loads(packets[0].read_text())['project'], str(self.project.resolve()))
         self.assertEqual(list(other_project.iterdir()), [])
-        result = run('auto-drew-eval/scripts/session.py', *args, '--project', other_project)
+        result = run('agent-eval/scripts/session.py', *args, '--project', other_project)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('does not match', result.stderr)
         self.assertEqual(task.task_directory(self.project, 'behaviour', self.store),
                          review_directory(self.project, 'behaviour', 'run', self.store).parent)
+
+
+def git(*args, cwd=None):
+    return subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.com',
+                           '-c', 'init.defaultBranch=main', *map(str, args)],
+                          cwd=cwd, check=True, capture_output=True, text=True).stdout
+
+
+class StoreHygieneTests(unittest.TestCase):
+    """The store is private and reports its pile-up, the TODO's Git state is reported quietly, and --residue only lists."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.repo = self.root / 'repo'
+        git('init', '-q', self.repo)
+        git('-C', self.repo, 'commit', '--allow-empty', '-qm', 'init')
+        self.folder = self.repo / '.engineering/tasks/behaviour'
+        self.folder.mkdir(parents=True)
+        self.todo = self.folder / 'TODO.md'
+        self.todo.write_text('# Task: behaviour\n')
+        self.raw = self.root / 'session.jsonl'
+        self.raw.write_text('{"type":"thread.started","thread_id":"first"}\n')
+        self.store = self.root / 'home/.agent/auto-drew'
+
+    def checkpoint(self):
+        return task.checkpoint(self.todo, self.raw, 'exec', self.repo, 'behaviour', 'Slice', self.store)
+
+    def cli(self, *args):
+        return subprocess.run([sys.executable, str(CORE / 'scripts/task.py'), *map(str, args)],
+                              capture_output=True, text=True)
+
+    def test_todo_names_home_paths_with_a_tilde_and_accepts_older_absolute_ones(self):
+        from unittest import mock
+        with mock.patch.object(Path, 'home', return_value=self.root):
+            result = self.checkpoint()
+            text = self.todo.read_text()
+            self.assertIn('Task history: [history.jsonl](<~/', text)
+            self.assertIn('[session](<~/session.jsonl>)', text)
+            self.assertNotIn(str(self.root), text)
+            self.checkpoint()
+            self.assertEqual(self.todo.read_text().count('[session]('), 1)
+        absolute = self.root / 'other-todo.md'
+        absolute.write_text(f"Task history: [history.jsonl](<{result['history']}>)\n## Sessions\n"
+                            f"- `first`: [session](<{self.raw.resolve()}>) (exec)\n# Task: behaviour\n")
+        with mock.patch.object(Path, 'home', return_value=self.root):
+            task.checkpoint(absolute, self.raw, 'exec', self.repo, 'behaviour', 'Slice', self.store)
+        self.assertEqual(absolute.read_text().count('[session]('), 1)
+
+    def test_store_directories_and_history_files_are_private(self):
+        result = self.checkpoint()
+        history = Path(result['history'])
+        mode = lambda path: oct(path.stat().st_mode & 0o777)
+        for directory in [self.root / 'home/.agent', self.store, history.parent.parent, history.parent,
+                          Path(result['snapshot']).parent]:
+            self.assertEqual(mode(directory), '0o700', directory)
+        self.assertEqual(mode(history), '0o600')
+        self.assertEqual(mode(Path(result['snapshot'])), '0o600')
+        self.assertEqual(mode(self.root / 'home'), oct((self.root / 'home').stat().st_mode & 0o777))
+        self.checkpoint()
+        self.assertEqual(mode(history), '0o600')
+
+    def test_todo_state_is_reported_without_a_warning(self):
+        """Task state may be committed with the work: evaluations read it from branches. No note discourages it."""
+        args = ('--todo', self.todo, '--session', self.raw, '--format', 'exec', '--project', self.repo,
+                '--task-id', 'behaviour', '--reason', 'Slice', '--store', self.store)
+        result = self.cli(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, '')
+        self.assertEqual({k: v for k, v in json.loads(result.stdout).items() if k.startswith('todo_')},
+                         {'todo_tracked': False, 'todo_ignored': False})
+        (self.repo / '.gitignore').write_text('.engineering/\n')
+        self.assertEqual({k: v for k, v in self.checkpoint().items() if k.startswith('todo_')},
+                         {'todo_tracked': False, 'todo_ignored': True})
+        git('-C', self.repo, 'add', '-f', self.todo)
+        result = self.cli(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(json.loads(result.stdout)['todo_tracked'])
+        self.assertEqual(result.stderr, '')
+        outside = self.root / 'loose'
+        outside.mkdir()
+        (outside / 'TODO.md').write_text('# Task: behaviour\n')
+        loose = task.checkpoint(outside / 'TODO.md', self.raw, 'exec', outside, 'behaviour', 'Slice', self.root / 'other')
+        self.assertEqual((loose['todo_tracked'], loose['todo_ignored']), (None, None))
+
+    def finished_task(self, task_id, done=True, scored=False):
+        folder = self.repo / '.engineering/tasks' / task_id
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / 'TODO.md').write_text(f'# Task: {task_id}\n\n- [{"x" if done else " "}] Slice\n')
+        result = task.checkpoint(folder / 'TODO.md', self.raw, 'exec', self.repo, task_id, 'Slice', self.store)
+        if scored:
+            review = Path(result['history']).parent / 'review-20261201T000000Z'
+            review.mkdir()
+            (review / 'score.json').write_text('{"cases": []}')
+        return result
+
+    def test_store_pile_up_counts_finished_unevaluated_tasks(self):
+        self.finished_task('done-one')
+        self.finished_task('still-open', done=False)
+        self.finished_task('reviewed', scored=True)
+        usage = self.finished_task('done-two')['store']
+        self.assertEqual(usage['tasks'], 4)
+        self.assertEqual(sorted(usage['unevaluated_finished']), ['done-one', 'done-two'])
+        self.assertEqual(usage['thresholds'], {'unevaluated_finished': 10, 'megabytes': 500})
+        self.assertFalse(usage['pile_up'])
+        self.assertEqual(usage['directory'], str(task.project_directory(self.repo, self.store)))
+        self.assertGreater(usage['bytes'], 0)
+        args = ('--todo', self.todo, '--session', self.raw, '--format', 'exec', '--project', self.repo,
+                '--task-id', 'behaviour', '--reason', 'Slice', '--store', self.store)
+        quiet = self.cli(*args, '--warn-unevaluated', '3')
+        self.assertEqual((quiet.returncode, quiet.stderr), (0, ''))
+        self.assertFalse(json.loads(quiet.stdout)['store']['pile_up'])
+        piled = self.cli(*args, '--warn-unevaluated', '2')
+        self.assertEqual(piled.returncode, 0, piled.stderr)
+        self.assertTrue(json.loads(piled.stdout)['store']['pile_up'])
+        self.assertEqual(len(piled.stderr.strip().splitlines()), 1)
+        self.assertIn('2 finished tasks have no evaluation', piled.stderr)
+        self.assertIn('suggest an agent-eval review', piled.stderr)
+        self.assertIn('once they agree', piled.stderr)
+        big = self.cli(*args, '--warn-mb', '0.0001')
+        self.assertEqual(big.returncode, 0, big.stderr)
+        self.assertIn('MB for this project', big.stderr)
+        residue = self.cli('--residue', '--project', self.repo, '--store', self.store, '--warn-unevaluated', '2')
+        self.assertEqual(residue.returncode, 0, residue.stderr)
+        self.assertEqual(json.loads(residue.stdout)['store']['unevaluated_finished_count'], 2)
+        self.assertIn('piled up', residue.stderr)
+        self.assertEqual(self.cli(*args, '--warn-unevaluated', '0').returncode, 2)
+
+    def test_an_unreadable_task_history_never_fails_a_checkpoint(self):
+        self.finished_task('done-one')
+        history = task.task_directory(self.repo, 'done-one', self.store) / 'history.jsonl'
+        history.write_text('not json\n')
+        result = self.checkpoint()
+        self.assertIn('store', result)
+        self.assertFalse(result['store']['pile_up'])
+        self.assertEqual(result['store']['unevaluated_finished'], [])
+
+    def residue_fixture(self):
+        repo = self.repo
+        git('-C', repo, 'branch', 'merged-work')
+        git('-C', repo, 'checkout', '-qb', 'unmerged-work')
+        git('-C', repo, 'commit', '--allow-empty', '-qm', 'more')
+        git('-C', repo, 'checkout', '-q', 'main')
+        git('-C', repo, 'branch', 'orphaned')
+        git('-C', repo, 'config', 'remote.origin.url', str(self.root / 'nowhere'))
+        git('-C', repo, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*')
+        git('-C', repo, 'config', 'branch.orphaned.remote', 'origin')
+        git('-C', repo, 'config', 'branch.orphaned.merge', 'refs/heads/orphaned')
+        dirty = self.root / 'dirty-worktree'
+        git('-C', repo, 'worktree', 'add', '-q', dirty, 'unmerged-work')
+        (dirty / 'scratch.txt').write_text('scratch')
+        held = self.root / 'locked-worktree'
+        git('-C', repo, 'worktree', 'add', '-q', '--detach', held)
+        git('-C', repo, 'worktree', 'lock', '--reason', 'another task', held)
+        (self.folder / 'run.log').write_text('task output')
+        (repo / 'stray.txt').write_text('stray')
+        (repo / 'stash-me.txt').write_text('x')
+        git('-C', repo, 'stash', 'push', '-qum', 'tagged')
+        (repo / 'stray.txt').write_text('stray')
+        return dirty, held
+
+    def test_residue_lists_candidates_and_removes_nothing(self):
+        dirty, held = self.residue_fixture()
+        before = (git('-C', self.repo, 'worktree', 'list', '--porcelain'), git('-C', self.repo, 'branch', '-a'),
+                  git('-C', self.repo, 'status', '--porcelain', '-uall'), git('-C', self.repo, 'stash', 'list'))
+        result = self.cli('--residue', '--project', self.repo, '--todo', self.todo)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        found = json.loads(result.stdout)
+        self.assertEqual(found['checkout'], str(self.repo.resolve()))
+        self.assertEqual(found['default_branch'], 'main')
+        worktrees = {Path(w['path']).name: w for w in found['worktrees']}
+        self.assertEqual(set(worktrees), {'dirty-worktree', 'locked-worktree'})
+        self.assertEqual((worktrees['dirty-worktree']['branch'], worktrees['dirty-worktree']['state'],
+                          worktrees['dirty-worktree']['locked']), ('unmerged-work', 'dirty', False))
+        self.assertEqual((worktrees['locked-worktree']['branch'], worktrees['locked-worktree']['state'],
+                          worktrees['locked-worktree']['locked'], worktrees['locked-worktree']['lock_reason']),
+                         (None, 'clean', True, 'another task'))
+        branches = {b['name']: b['reasons'] for b in found['branches']}
+        self.assertEqual(branches, {'merged-work': ['merged'], 'orphaned': ['merged', 'upstream gone']})
+        self.assertEqual(found['untracked'], ['stray.txt'])
+        self.assertEqual(found['untracked_count'], 1)
+        self.assertEqual(found['stashes'], 1)
+        after = (git('-C', self.repo, 'worktree', 'list', '--porcelain'), git('-C', self.repo, 'branch', '-a'),
+                 git('-C', self.repo, 'status', '--porcelain', '-uall'), git('-C', self.repo, 'stash', 'list'))
+        self.assertEqual(before, after)
+        without_task = json.loads(self.cli('--residue', '--project', dirty).stdout)
+        self.assertEqual(without_task['checkout'], str(dirty.resolve()))
+        self.assertTrue(next(w for w in without_task['worktrees'] if w['path'] == str(dirty))['current'])
+        self.assertEqual(without_task['untracked'], ['scratch.txt'])
+
+    def test_residue_outside_a_checkout_is_refused(self):
+        result = self.cli('--residue', '--project', self.root)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('not in a Git checkout', result.stderr)
+
+    def test_checkpoint_without_its_arguments_names_them(self):
+        result = self.cli('--todo', self.todo)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('--session, --task-id, --reason', result.stderr)
+
+    def test_repository_configuration_runs_no_program(self):
+        marker = self.root / 'ran'
+        program = self.root / 'program.sh'
+        program.write_text(f'#!/bin/sh\necho "$0 $*" >> {marker}\nexit 0\n')
+        program.chmod(0o755)
+        (self.repo / 'tracked.txt').write_text('same size\n')
+        (self.repo / '.gitattributes').write_text('* filter=a=b diff=shown\n')
+        git('-C', self.repo, 'add', '.')
+        git('-C', self.repo, 'commit', '-qm', 'tracked')
+        other = self.root / 'other'
+        git('-C', self.repo, 'worktree', 'add', '-q', '--detach', other)
+        hooks = self.root / 'hooks'
+        hooks.mkdir()
+        for name in ['post-checkout', 'pre-commit', 'reference-transaction', 'post-index-change']:
+            shutil.copy(program, hooks / name)
+        for key, value in [('core.fsmonitor', program), ('core.hooksPath', hooks), ('filter.a=b.clean', program),
+                           ('filter.a=b.required', 'true'), ('diff.shown.textconv', program), ('core.pager', program)]:
+            git('-C', self.repo, 'config', key, value)
+        os.utime(other / 'tracked.txt', (1, 1))
+        subprocess.run(['git', '-C', str(other), '-c', 'core.fsmonitor=false', 'status', '--porcelain'],
+                       capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+        self.assertTrue(marker.exists(), 'the fixture must run a filter under plain git status')
+        marker.unlink()
+        subprocess.run(['git', '-C', str(other), 'status', '--porcelain'], capture_output=True,
+                       stdin=subprocess.DEVNULL, timeout=30)
+        self.assertTrue(marker.exists(), 'the fixture must run the file-system monitor under plain git status')
+        marker.unlink()
+        os.utime(other / 'tracked.txt', (2, 2))
+        result = self.cli('--residue', '--project', self.repo, '--todo', self.todo)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['worktrees'][0]['state'], 'clean')
+        self.assertEqual(self.checkpoint()['todo_ignored'], False)
+        self.assertEqual(task.project_identity(self.repo), self.repo.resolve())
+        self.assertFalse(marker.exists(), marker.read_text() if marker.exists() else '')
 
 
 if __name__ == '__main__':

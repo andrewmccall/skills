@@ -9,7 +9,7 @@ Drop a field the tool schema rejects and say so.
 | --- | --- |
 | Subagent tool | `spawn_agent` (`task_name`, optional `model`); `wait` blocks until spawned agents finish. |
 | Question tool | Treat as absent in `codex exec`: follow `references/worker.md`. |
-| Skill tool | No skill tool: a listed skill's description is in context, and `$name` in a prompt invokes it. Read a routed skill at `../<name>/SKILL.md`. |
+| Skill tool | No skill tool: a listed skill's name and file path are in context, and `$name` in a prompt invokes it. Its description is not, unless the run passes `--disable omit_skill_descriptions` (seen in the request `codex exec` 0.177.1 sent, December 2026). Read a routed skill at `../<name>/SKILL.md`. |
 
 ## Subagent fields
 

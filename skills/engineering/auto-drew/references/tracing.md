@@ -9,18 +9,27 @@ python3 /installed/auto-drew/scripts/task.py \
   --reason 'Verified retry behaviour; remaining failure case recorded'
 ```
 
-`--format` is `rollout` (Codex saved session), `exec` (`codex exec --json`) or
-`claude` (Claude Code transcript). Use only a session path the host gave you;
+`--format` is `rollout` (Codex saved session), `exec` (`codex exec --json`),
+`claude` (Claude Code transcript) or `copilot` (Copilot CLI event log). Use only a session path the host gave you;
 never scan other sessions to guess one. Supply `--from-line` only for a known
 task-start line. `--store` overrides the shared root
 `~/.agent/auto-drew/<project-id>/<task-id>/`; a Git worktree shares its main
-checkout's project id. Copilot CLI sessions have no format yet: skip `task.py`
-there and name the session folder in the TODO's Sessions section.
+checkout's project id. `--residue --project <checkout> [--todo <TODO>]` instead
+lists leftover worktrees, branches, untracked files outside the TODO's folder
+and stashes; it removes nothing.
+
+Both modes report the project's store under `store`: its size and the finished
+tasks (every TODO box ticked) that no agent-eval score report covers. Nothing
+in it expires. At 10 such tasks, or above 500 MB (`--warn-unevaluated`,
+`--warn-mb`), they print one note suggesting an agent-eval review; after it,
+agent-eval's `store.py cleanup` lists what the review no longer needs, deleted
+only once the owner agrees.
 
 Use the host's saved session as the detailed activity record: a Codex rollout or
-`codex exec --json` stream, or a Claude Code transcript under
-`~/.claude/projects/<project-slug>/<session-id>.jsonl` (`task.py`/`session.py`
-`--format rollout|exec|claude`). Keep one active
+`codex exec --json` stream, a Claude Code transcript under
+`~/.claude/projects/<project-slug>/<session-id>.jsonl`, or a Copilot CLI event
+log under `~/.copilot/session-state/<session-id>/events.jsonl`
+(`task.py`/`session.py` `--format rollout|exec|claude|copilot`). Keep one active
 Markdown TODO per task across its sessions. Multiple tasks can share one session;
 never use session ID as task ID or treat the latest/unchecked TODO as active.
 At pickup, match the task's goal to the request and verify its claims against the
@@ -43,9 +52,10 @@ pointers, not a guarantee that every event between them belongs to the task.
 Review start/end boundaries and interleaved work before judging coverage.
 
 No past TODO versions are invented. Missing links/files or changes after the last
-checkpoint leave gaps; retain saved sessions if their host retention is temporary.
-History retains TODO copies, not transcript copies or dirty code. A checked box
-without verification evidence establishes neither success nor reproducibility.
+checkpoint leave gaps; copy a saved session into the private store only when a
+review needs it. History retains TODO copies, not transcript copies or dirty
+code. A checked box without verification evidence establishes neither success
+nor reproducibility.
 
 ## Review after the work
 
@@ -57,9 +67,11 @@ attachments leave coverage unknown; an absent trace does not
 prove zero ceremony. Use ordinary updates to explain consequential choices when
 they occur, without extra per-invocation logging calls.
 
-Use `auto-drew-eval` for an evaluation request. Its bundled scripts prepare public
+Use `agent-eval` for an evaluation request. Its bundled scripts prepare public
 evidence, score judged observations and compare paired reports; its guides explain
-task boundaries, judgement and conditional retro/reflect. Offline extraction and
+task boundaries, judgement and conditional improvement work. It is generic: Auto
+Drew's catalogue, store and review notes reach it through
+[eval/profile.json](../eval/profile.json). Offline extraction and
 scoring require no live agent adapter. The evaluator is a specialist capability,
 not a runtime hook or an orchestrator.
 Keep raw sessions/review packets private by default: tool outputs may contain

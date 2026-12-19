@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "name": "auto-drew",
+  "description": "What agent-eval needs to review Auto Drew work: its capability catalogue, artifact store and review guide.",
+  "store": "~/.agent/auto-drew",
+  "catalogue": "catalogue.json",
+  "guide": "guide.md"
+}

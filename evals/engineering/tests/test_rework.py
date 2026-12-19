@@ -2,13 +2,14 @@ import datetime
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parents[3] / 'skills/engineering/auto-drew-eval/scripts/rework.py'
+SCRIPT = Path(__file__).resolve().parents[3] / 'skills/engineering/agent-eval/scripts/rework.py'
 spec = importlib.util.spec_from_file_location('rework', SCRIPT)
 rework = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rework)
@@ -85,6 +86,42 @@ class ReworkTests(unittest.TestCase):
         self.assertTrue(self.row(result, merge)['reworked'])
         with self.assertRaisesRegex(ValueError, 'first-parent'):
             rework.rework(self.repo, 14, targets=['feature'])
+
+    def plant(self):
+        """Configuration an agent could leave behind: each setting names a script that drops a marker when run."""
+        markers = self.repo.parent / (self.repo.name + '-markers')
+        markers.mkdir()
+        self.addCleanup(shutil.rmtree, markers, True)
+        signed = self.git('cat-file', 'commit', 'HEAD').replace(
+            '\n\n', '\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n planted\n -----END PGP SIGNATURE-----\n\n', 1) + '\n'
+        head = subprocess.run(['git', '-C', str(self.repo), 'hash-object', '-t', 'commit', '-w', '--stdin'],
+                              input=signed, capture_output=True, text=True, check=True).stdout.strip()
+        self.git('reset', '-q', '--soft', head)
+        for name, body in [('fsmonitor', ''), ('external', ''), ('textconv', 'cat "$1"\n'), ('gpg', '')]:
+            script = markers / f'{name}.sh'
+            script.write_text(f'#!/bin/sh\ntouch {markers / name}\n{body}')
+            script.chmod(0o755)
+        for key, value in [('core.fsmonitor', markers / 'fsmonitor.sh'), ('diff.external', markers / 'external.sh'),
+                           ('diff.planted.textconv', markers / 'textconv.sh'), ('log.showSignature', 'true'),
+                           ('gpg.program', markers / 'gpg.sh')]:
+            self.git('config', key, str(value))
+        (self.repo / '.git/info/attributes').write_text('*.py diff=planted\n')
+        return lambda: sorted(path.name for path in markers.iterdir() if path.suffix != '.sh')
+
+    def test_planted_configuration_runs_no_program(self):
+        fired = self.plant()
+        result = rework.rework(self.repo, 14, targets=[self.a, self.b], as_of=START + datetime.timedelta(days=60))
+        self.assertEqual(fired(), [], 'git ran a program the repository named')
+        self.assertEqual([f['lines'] for f in self.row(result, self.a)['fixes']], [3, 2])
+        self.assertEqual(result['summary']['reworked'], 1)
+
+    def test_planted_fsmonitor_is_live_and_the_hardened_call_skips_it(self):
+        fired = self.plant()
+        subprocess.run(['git', '-C', str(self.repo), 'status', '--porcelain'], capture_output=True, check=True)
+        self.assertEqual(fired(), ['fsmonitor'], 'the planted monitor must be live for this test to mean anything')
+        (self.repo.parent / (self.repo.name + '-markers') / 'fsmonitor').unlink()
+        rework.git(self.repo, 'status', '--porcelain')
+        self.assertEqual(fired(), [])
 
     def test_cli_writes_json_and_leaves_the_repository_untouched(self):
         before = self.git('status', '--porcelain'), self.git('rev-parse', 'HEAD')

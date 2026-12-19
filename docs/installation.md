@@ -98,6 +98,6 @@ on the ChatGPT plan, workspace controls, role and product surface.
 
 ## Engineering collection
 
-Install `auto-drew`, `auto-drew-setup` and `auto-drew-eval` (unpinned, tracking `main`), then run setup in the
+Install `auto-drew`, `auto-drew-setup` and `agent-eval` (unpinned, tracking `main`), then run setup in the
 target project to install the routed third-party specialists at their locked commits. Update by rerunning both. See [Auto Drew installation](engineering.md)
 for the upstream lock, reviewing updates, conflict preservation and validation.

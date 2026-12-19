@@ -90,7 +90,7 @@ class SetupTests(unittest.TestCase):
             self.leaf(self.authored, name)
         self.leaf(self.authored, 'auto-drew', 'Read `../how/SKILL.md`, `../tdd/SKILL.md`, '
                   '`../principle-first/SKILL.md`, `../principle-second/SKILL.md` and `../diagram-design/SKILL.md` when earned.')
-        self.leaf(self.authored, 'auto-drew-eval', 'Read `../retro/SKILL.md` for friction.')
+        self.leaf(self.authored, 'agent-eval', 'Read `../retro/SKILL.md` for friction.')
         self.matt, self.pstack, self.diagram = (self.root / name for name in ('matt', 'pstack', 'diagram'))
         self.leaf(self.matt, 'tdd', 'Refactor in review (see the `code-review` skill).')
         self.leaf(self.matt, 'code-review', 'Read `setup-matt-pocock-skills`.')
@@ -212,6 +212,26 @@ class SetupTests(unittest.TestCase):
         self.assertTrue((self.project / '.agents/skills/unused-support/SKILL.md').is_file())
         self.assertIn('selected skills unchanged', self.run_setup('update').stdout)
 
+    def test_pinned_update_drops_an_unrouted_skill_and_takes_no_upstream_change(self):
+        before = self.locked()
+        self.assertIn('retro', before[str(self.matt)]['skills'])
+        self.leaf(self.authored, 'agent-eval', 'Friction is found with its own method.')
+        self.leaf(self.matt, 'tdd', 'Changed upstream after the lock.')
+        self.leaf(self.matt, 'brand-new')
+        self.commit(self.matt, 'move')
+        result = self.run_setup('update', '--pinned')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('- retro: no longer routed or needed', result.stdout)
+        self.assertNotIn('~ tdd', result.stdout)
+        self.assertEqual(self.locked(), before)
+        result = self.run_setup('update', '--pinned', '--accept')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        after = self.locked()
+        kept = {name: skill for name, skill in before[str(self.matt)]['skills'].items() if name != 'retro'}
+        self.assertEqual(after[str(self.matt)], {'commit': before[str(self.matt)]['commit'], 'skills': kept})
+        self.assertEqual(after[str(self.pstack)], before[str(self.pstack)])
+        self.assertIn('~ tdd', self.run_setup('update').stdout)
+
     def test_mismatch_with_the_lock_fails_install(self):
         lock = json.loads(self.lock.read_text())
         lock['sources'][str(self.pstack)]['skills']['how']['computedHash'] = '0' * 64
@@ -248,6 +268,18 @@ class SetupTests(unittest.TestCase):
         self.assertTrue((self.home / '.agents/skills/how').is_dir())
         for principle in ('principle-first', 'principle-second'):
             self.assertTrue((self.home / '.agents/skills' / principle / 'SKILL.md').is_file(), principle)
+
+    def test_a_renamed_entry_skill_left_installed_is_named_with_its_removal(self):
+        self.assertEqual(self.run_setup('install', '--global').returncode, 0)
+        record = self.home / '.agents/.skill-lock.json'
+        self.assertNotIn('is now', self.run_setup('install', '--global').stdout)
+        data = json.loads(record.read_text())
+        data['skills']['auto-drew-eval'] = {'source': 'andrewmccall/skills'}
+        record.write_text(json.dumps(data))
+        result = self.run_setup('install', '--global')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('auto-drew-eval is now agent-eval. Remove the old copy: '
+                      f'npx --yes skills@{setup.CLI_VERSION} remove --skill auto-drew-eval --agent codex --yes --global', result.stdout)
 
     def test_update_refuses_an_upstream_principle_the_index_does_not_route(self):
         before = self.lock.read_bytes()
@@ -422,7 +454,7 @@ class SetupTests(unittest.TestCase):
         result = subprocess.run(['bash', str(script), '--project', str(self.project), '--agent', 'codex',
                                  '--lock', str(self.lock)], cwd=self.project, env=self.env, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn(f'entry skills not installed: auto-drew, auto-drew-eval, auto-drew-setup. Install them first: '
+        self.assertIn(f'entry skills not installed: agent-eval, auto-drew, auto-drew-setup. Install them first: '
                       f'npx --yes skills@{setup.CLI_VERSION} add andrewmccall/skills', result.stderr)
 
     def test_repeated_agent_installs_once_and_verifies_each(self):
