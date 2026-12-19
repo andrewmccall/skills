@@ -251,6 +251,23 @@ class StoreHygieneTests(unittest.TestCase):
         return subprocess.run([sys.executable, str(CORE / 'scripts/task.py'), *map(str, args)],
                               capture_output=True, text=True)
 
+    def test_todo_names_home_paths_with_a_tilde_and_accepts_older_absolute_ones(self):
+        from unittest import mock
+        with mock.patch.object(Path, 'home', return_value=self.root):
+            result = self.checkpoint()
+            text = self.todo.read_text()
+            self.assertIn('Task history: [history.jsonl](<~/', text)
+            self.assertIn('[session](<~/session.jsonl>)', text)
+            self.assertNotIn(str(self.root), text)
+            self.checkpoint()
+            self.assertEqual(self.todo.read_text().count('[session]('), 1)
+        absolute = self.root / 'other-todo.md'
+        absolute.write_text(f"Task history: [history.jsonl](<{result['history']}>)\n## Sessions\n"
+                            f"- `first`: [session](<{self.raw.resolve()}>) (exec)\n# Task: behaviour\n")
+        with mock.patch.object(Path, 'home', return_value=self.root):
+            task.checkpoint(absolute, self.raw, 'exec', self.repo, 'behaviour', 'Slice', self.store)
+        self.assertEqual(absolute.read_text().count('[session]('), 1)
+
     def test_store_directories_and_history_files_are_private(self):
         result = self.checkpoint()
         history = Path(result['history'])

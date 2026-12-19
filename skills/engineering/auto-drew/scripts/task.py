@@ -276,6 +276,20 @@ def session_identity(path, format):
     raise ValueError('No session id found in the specified format')
 
 
+def shown(path):
+    """A path as the TODO records it: under the home directory as ~/..., so a committed TODO names no user."""
+    try:
+        return '~/' + path.relative_to(Path.home().resolve()).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def unshown(text):
+    """The path a TODO records, with ~/ read against the same home directory shown() used."""
+    path = Path.home().resolve() / text[2:] if text.startswith('~/') else Path(text)
+    return path.resolve()
+
+
 def checkpoint(todo, session, format, project, task_id, reason, store=None, from_line=None,
                warn_unevaluated=WARN_UNEVALUATED, warn_mb=WARN_MB):
     todo, session = [p.expanduser().resolve() for p in [todo, session]]
@@ -287,7 +301,7 @@ def checkpoint(todo, session, format, project, task_id, reason, store=None, from
     if match and match.group(1) != task_id:
         raise ValueError('TODO belongs to another task; keep its state and use a separate TODO')
     binding = re.search(r'^Task history: \[history.jsonl\]\(<(.+)>\)[ \t]*$', text, re.M)
-    if binding and Path(binding.group(1)) != history:
+    if binding and unshown(binding.group(1)) != history:
         raise ValueError('TODO is bound to another history; reuse its project/store instead of silently forking')
     identity, through_line = session_identity(session, format)
     if from_line is not None and (from_line < 1 or from_line > through_line):
@@ -302,9 +316,10 @@ def checkpoint(todo, session, format, project, task_id, reason, store=None, from
     if not match:
         text = f'Task ID: `{task_id}`\n' + text
     if not binding:
-        text = f'Task history: [history.jsonl](<{history}>)\n' + text
-    link = f'- `{identity}`: [session](<{session}>) ({format})'
-    if link not in text.splitlines():
+        text = f'Task history: [history.jsonl](<{shown(history)}>)\n' + text
+    link = f'- `{identity}`: [session](<{shown(session)}>) ({format})'
+    recorded = {f'- `{identity}`: [session](<{place}>) ({format})' for place in (session, shown(session))}
+    if not recorded & set(text.splitlines()):
         if not re.search(r'^## Sessions[ \t]*$', text, re.M):
             text = text.rstrip() + '\n\n## Sessions\n'
         text = re.sub(r'(^## Sessions[ \t]*$)', lambda m: m.group(1) + '\n' + link, text, count=1, flags=re.M)
