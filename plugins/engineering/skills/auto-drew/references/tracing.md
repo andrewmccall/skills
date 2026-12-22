@@ -96,4 +96,5 @@ The checkpoint helper reads HEAD, status, tracked diff hash and an optional
 explicit TODO copy. It does not preserve dirty code or create commits. It never
 changes Git state. Annotations use the scorer's invocation/action/question/
 decision/outcome fields. Add `finish` only after judging completion and coverage;
-export emits one scorer observation. See the eval README for field semantics.
+export emits one scorer observation. See
+`auto-drew-eval`'s `references/scoring.md` for field semantics.

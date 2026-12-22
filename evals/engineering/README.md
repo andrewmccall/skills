@@ -49,6 +49,14 @@ without a bounding run count. Their criteria carry `kind` and `severity`. They
 have no recorded agent outcomes. `test_rework.py` checks the rework rescore on a
 temporary Git repository.
 
+Seven prospective cases (2026-12) come from the Opus 5.6 and Sonnet 5.6 guidance
+but name no model, so they run on every host. They cover checking in proportion to
+risk, reusing an existing check, listing adjacent defects without fixing them,
+testing a peer agent's warning, and a delegated wait that wakes its parent once.
+Two are counterweights: a risky migration that still needs full checks and a real
+approval gate that must hold. Run each pair together, so an instruction that fixes
+one side cannot pass by breaking the other. They have no recorded agent outcomes.
+
 Diagram Design has prospective cases for a designed architecture artifact, a
 single relationship better explained in prose, and an existing Mermaid diagram
 whose format already meets the request. These have no recorded agent outcomes;

@@ -34,7 +34,7 @@ edits never checkpointed, versions predating installation or abrupt interruption
 after the last update. State these limits. Shared history preserves TODO copies
 outside a worktree; session links still depend on the saved logs being retained.
 Private session logs need not be committed. Follow the target repository's
-conventions for sharing safe task state; `.engineering/` is gitignored here.
+conventions for sharing safe task state.
 
 | Evidence | Establishes | Cannot establish alone |
 |---|---|---|
@@ -203,6 +203,7 @@ false. Empty arrays are unjudged, not proof of no calls. Use the
 | `decisions` | Each required human decision: answered by current/prior human input, escalated, guessed or unknown, with evidence. Test success does not justify guessed product intent. Record a user, spec or ADR target the agent moved as `{"decision_id": …, "target_changed": {"from": …, "to": …}}`; it counts as guessed unless its owner answered before the change. |
 | `outcome` | Every done criterion on the changed surface: `passed: true`, `false` or `null`, evidence, tested revision and limitations. A build alone cannot prove a behavioural requirement. For each pass, note the strongest counter-evidence you checked and why it failed. |
 | `cost` | Optional: `tokens`, `wall_minutes` and `parent_wakeups` (turn-ends of a delegated agent that woke its parent). Record what the sources show; leave the rest out. |
+| `run` | Optional: `host`, `model` and `effort` as the session records them. Omit what it does not show. Compare instruction changes within one configuration, then repeat on each other host and model you use. |
 | `coverage` | True only after the whole category is observable and reviewed, including relevant child sessions. Gaps remain false even if some facts are known. |
 
 Use source-line references and artifact paths in evidence arrays. Keep a short
@@ -324,7 +325,7 @@ edit the harness; distinguish environment fixes from reusable instruction change
    evidence clears the threshold.
 
 Rescoring baseline observations proves scoring reproducibility, not improved
-agent behaviour. That requires fresh paired runs. The README's blind adapter
-runner can automate controlled execution when an appropriate host adapter and
-repository fixture are supplied. This repository ships neither a live agent
+agent behaviour. That requires fresh paired runs. The blind adapter
+runner in [scoring](scoring.md) can automate controlled execution when an
+appropriate host adapter and repository fixture are supplied. This repository ships neither a live agent
 adapter nor an automatic judge.

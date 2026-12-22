@@ -102,9 +102,9 @@ that changed a decision or a check.
 - **Exhaust the Design Space** (`../principle-exhaust-the-design-space/SKILL.md`):
   an interaction or architecture with no precedent here. Prototype two or three
   rivals and compare first.
-- **Build the Lever** (`../principle-build-the-lever/SKILL.md`): any
-  non-trivial edit, migration, analysis or check. Build a rerunnable script or
-  generator that does or proves it.
+- **Build the Lever** (`../principle-build-the-lever/SKILL.md`):
+  repeated or bulk work, or a check nothing existing covers. Build a rerunnable
+  script that does or proves it.
 
 **Architecture**
 
@@ -185,7 +185,7 @@ when evidence changes the problem.
 - **Understand.** Reproduce a bug; measure before fixing performance. Stop
   once you know enough for the next decision.
 - **Define Done.** Write the task TODO's `## Done` block before the first
-  change. Use the user's criteria when they suffice; include the docs and
+  change. Use the user's criteria when they suffice; include docs and
   decision records the repository requires.
   - A target set by the user, a spec or an ADR is human-owned. Keep it fixed;
     report a miss as a finding and ask its owner before changing it.
@@ -198,8 +198,9 @@ when evidence changes the problem.
   wait. Continue independent work while a decision waits.
 - **Change and verify.** Make the smallest coherent change, exercise the
   changed surface through its real interface, inspect the result, revise.
-  Match the check to the consequence; reuse existing checks before building
-  new ones.
+  Run affected checks after a change, and the full suite once at the end;
+  repeat a pass only when something it covers changed. Risky or
+  hard-to-reproduce work earns more.
 
 ## Task state
 
@@ -225,28 +226,27 @@ Task ID: `stable-task-id`
 ```
 
 Never relax the Done block to declare victory. At pickup, check the TODO's
-claims against the current code before trusting them. Update it after each
-verified slice, when decisions or blockers change, and before a handoff or
-report; tick a box only with evidence.
+claims against current code. Update it after each verified slice, when decisions
+or blockers change, and before a handoff or report; tick a box only with
+evidence.
 
 At those boundaries run this skill's `scripts/task.py` by absolute path to retain
 the TODO version and link the session; [tracing](references/tracing.md) has its
-flags and session formats. If it is unavailable, keep the Markdown and say the
-retained history is incomplete.
+flags and session formats. If unavailable, keep the Markdown and say so.
 
 ## Waiting
 
-Wait once per phase: chain the phase's waiting into one background command with
-a deadline, then end your turn. Before any wait, commit work in progress and
+Wait once per phase, in one background command with a deadline, then end your
+turn; workers follow `worker.md`. Before any wait, commit work in progress and
 write long-run output to the task folder.
 
 ## Completion
 
-Before reporting done, compare the evidence with every Done line of each task
-the request authorised. Continue unfinished in-scope lines; defer one only when
+Before reporting done, compare evidence with every Done line of each task the
+request authorised. Continue unfinished in-scope lines; defer one only when
 the user changes scope or a named blocker stops it.
-Report what changed, each Done line with its evidence and the revision it ran
-on, and what remains unverified. A plan, a generated test, a green build or
-another agent's summary does not by itself prove user-visible behaviour.
+Report what changed, each Done line with its evidence and tested revision, what
+is unverified, and adjacent work left undone. A plan, generated test, green
+build or agent summary alone does not prove user-visible behaviour.
 
 Use `auto-drew-eval` for a requested session evaluation or harness comparison.

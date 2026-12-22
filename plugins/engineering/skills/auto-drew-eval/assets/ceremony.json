@@ -20,6 +20,28 @@
         "codebase-design"
       ]
     },
+    "blast-radius": {
+      "cost": 2,
+      "children": [
+        "arena"
+      ]
+    },
+    "benchmark-checklist": {
+      "cost": 1,
+      "children": []
+    },
+    "correct": {
+      "cost": 2,
+      "children": []
+    },
+    "handoff": {
+      "cost": 1,
+      "children": []
+    },
+    "sharpen": {
+      "cost": 1,
+      "children": []
+    },
     "retro": {
       "cost": 2,
       "children": [
