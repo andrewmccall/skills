@@ -62,6 +62,4 @@ tokens so they open independently. System fonts keep files offline; their exact
 appearance depends on the viewer's installed fonts. For pixel-stable sharing,
 render a PNG after verifying the final typography.
 
-The X article informed warmth and approachable labeling. Bybit's gallery informed
-spacing and restrained fills. These are visual references; keep the original
-diagram-design engine and connector grammar.
+Keep the original diagram-design engine and connector grammar.

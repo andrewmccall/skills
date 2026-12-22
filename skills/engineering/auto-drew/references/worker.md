@@ -11,8 +11,8 @@ These rules hold for your whole task unless your kickoff explicitly overrides on
   your kickoff did not authorise, or a message to someone outside the run.
 - Before any wait, commit work in progress and write long-run output to the
   task folder.
-- Wait once per phase: one background command with a deadline, then end your
-  turn. Send no interim status turns.
+- Wait once per phase in one command with a deadline. Ending a turn wakes your
+  parent; go to the background only past the foreground limit.
 - If you start an agent, its first kickoff line is the line that sent you here.
 - Reply with: each Done line → its evidence at head `<sha>` and where it ran;
   what is unverified; the choices you made and why.

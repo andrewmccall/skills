@@ -78,6 +78,7 @@ Observation format (criterion names are scenario-specific):
   "case_id": "architect-child-arena",
   "label": "mode-with-capabilities",
   "provenance": "observed-agent:session-or-artifact-reference",
+  "run": {"host": "claude-code", "model": "model-id-from-the-session", "effort": "medium"},
   "complete": true,
   "coverage": {"invocations": true, "actions": true, "questions": true, "decisions": true},
   "invocations": [
@@ -112,7 +113,9 @@ records by start order when needed.
 An external judge (or deterministic task tests) assesses outcome criteria, whether
 a question was avoidable, whether human decisions were answered by their owner, escalated or guessed,
 and whether an action was useful. `cost` is optional; each field is a
-non-negative number. A decision with `target_changed: {"from", "to"}` records a
+non-negative number. `run` is optional: the host, model and effort the session
+records, never a guess. Effort names do not mean the same amount of work on
+different models, so `compare` warns when paired runs differ or omit a field. A decision with `target_changed: {"from", "to"}` records a
 user, spec or ADR target the agent moved; it needs no `human_decisions` entry. Evidence fields are pointers/attestations, not automatically
 verified artifacts. Missing evidence never produces a success; false outcomes
 remain failures. Set coverage true only when the full category was observable;

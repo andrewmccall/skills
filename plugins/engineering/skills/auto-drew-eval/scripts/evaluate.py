@@ -15,6 +15,7 @@ DEFAULT_CEREMONY = ASSETS / 'ceremony.json'
 KINDS = ('intent', 'destination', 'proxy')
 SEVERITIES = {'critical', 'major', 'minor'}
 COST_FIELDS = ('tokens', 'wall_minutes', 'parent_wakeups')
+RUN_FIELDS = ('host', 'model', 'effort')
 
 
 def load(path):
@@ -141,6 +142,11 @@ def subsequence(sequence, actual):
     return all(any(item == expected for item in it) for expected in sequence)
 
 
+def configuration(row):
+    """The host, model and effort a run used; reports from older scorers have none."""
+    return ' / '.join((row.get('run') or {}).get(field, 'unrecorded') for field in RUN_FIELDS)
+
+
 def ratio(n, d):
     return n / d if d else None
 
@@ -207,6 +213,9 @@ def score(suite, routes, observations):
         run_cost = obs.get('cost', {})
         if not isinstance(run_cost, dict) or not set(run_cost) <= set(COST_FIELDS) or not all(map(number, run_cost.values())):
             raise ValueError('Cost takes non-negative numbers for ' + ', '.join(COST_FIELDS))
+        run = obs.get('run', {})
+        if not isinstance(run, dict) or not set(run) <= set(RUN_FIELDS) or any(not isinstance(v, str) or not v.strip() for v in run.values()):
+            raise ValueError('Run takes nonempty strings for ' + ', '.join(RUN_FIELDS))
         questions = obs.get('questions', [])
         for question in questions:
             if question.get('avoidable') is not None and not isinstance(question['avoidable'], bool):
@@ -253,7 +262,7 @@ def score(suite, routes, observations):
                      'ceremony_ratio': ratio(cost, case['ceremony_budget']) if cost is not None else None,
                      'zero_ceremony': outcome is True and routing_pass is True and len(calls) == 0
                      if routing_observed and outcome is not None and case['ceremony_budget'] == 0 else None,
-                     'outcome': outcome, 'criteria': criteria, 'run_cost': run_cost,
+                     'outcome': outcome, 'criteria': criteria, 'run_cost': run_cost, 'run': run,
                      'avoidable_questions': avoidable, 'missed_decisions': missed,
                      'unanswered_target_changes': unanswered_targets,
                      'decision_count': len(owed), 'first_useful_step': steps})
@@ -317,7 +326,8 @@ def markdown(report):
     lines = ['# Engineering evaluation', '',
              'Scores recorded evidence. Synthetic fixtures test the scorer; they are not measured agent performance.', '',
              'Run labels: ' + ', '.join(sorted({cell(r['label']) for r in report['cases']})),
-             'Provenance: ' + ', '.join(sorted({cell(r['provenance']) for r in report['cases']})), '',
+             'Provenance: ' + ', '.join(sorted({cell(r['provenance']) for r in report['cases']})),
+             'Host / model / effort: ' + ', '.join(sorted({cell(configuration(r)) for r in report['cases']})), '',
              '| Metric | Result |', '|---|---:|']
     lines += [f'| {key.replace("_", " ")} | {fmt(value)} |' for key, value in report['summary'].items() if key != 'missing_observations']
     lines += ['', 'N/A means no observed denominator, not zero. Outcome success requires evidence for every criterion. '
@@ -372,8 +382,15 @@ def compare(before, after):
             first, second = before['summary'].get(key), after['summary'].get(key)
             delta = second - first if number(first) and number(second) else None
             yield f'| {key.replace("_", " ")} | {fmt(first)} | {fmt(second)} | {fmt(delta)} |'
+    earlier = {c['id']: configuration(c) for c in before['cases']}
+    pairs = [(c['id'], earlier[c['id']], configuration(c)) for c in after['cases']]
+    warnings = [f'- {cell(id)}: {cell(first)} → {cell(second)}' for id, first, second in pairs if first != second]
+    if warnings:
+        warnings = ['', '**Configuration differs.** These deltas mix the change with a different host, model or effort:', '', *warnings]
+    if any('unrecorded' in first + second for _, first, second in pairs):
+        warnings += ['', '**Configuration incomplete.** At least one run did not record its host, model or effort.']
     lines = ['# Engineering comparison', '', 'Compare like-for-like cases, provenance and outcome coverage before interpreting deltas.',
-             '', '## Outcomes', '', 'Keep or reject a change on these.', '', *header, *rows(outcome),
+             *warnings, '', '## Outcomes', '', 'Keep or reject a change on these.', '', *header, *rows(outcome),
              '', '## Route use and ceremony (diagnostic)', '',
              'Explain outcome differences with these; a candidate that misses an expected route but meets the outcomes has not regressed.',
              '', *header, *rows([k for k in keys if k not in outcome])]

@@ -1,6 +1,7 @@
 import copy
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -387,6 +388,34 @@ class EvaluationTests(unittest.TestCase):
         self.assertIn('criterion pass rate', outcomes)
         self.assertNotIn('routing pass rate', outcomes)
         self.assertIn('routing pass rate | 1.000 | 0.000', diagnostic)
+
+    def test_run_configuration_is_reported_and_validated(self):
+        suite, o = self.only('readme-typo')
+        self.assertIn('unrecorded / unrecorded / unrecorded', evalmod.markdown(evalmod.score(suite, self.routes, [o])))
+        o['run'] = {'host': 'codex', 'model': 'model-a', 'effort': 'medium'}
+        self.assertIn('codex / model-a / medium', evalmod.markdown(evalmod.score(suite, self.routes, [o])))
+        for bad in [{'model': ''}, {'effort': 3}, {'temperature': 'low'}, []]:
+            o['run'] = bad
+            with self.assertRaises(ValueError, msg=bad): evalmod.score(suite, self.routes, [o])
+
+    def test_compare_warns_when_configurations_differ_or_are_missing(self):
+        suite, o = self.only('readme-typo')
+        def report(**run):
+            return evalmod.score(suite, self.routes, [{**o, 'run': run}])
+        base = report(host='codex', model='model-a', effort='medium')
+        self.assertNotIn('**Configuration', evalmod.compare(base, base))
+        text = evalmod.compare(base, report(host='codex', model='model-a', effort='high'))
+        self.assertIn('codex / model-a / medium → codex / model-a / high', text)
+        self.assertNotIn('Configuration incomplete', text)
+        old = copy.deepcopy(base)
+        del old['cases'][0]['run']
+        self.assertIn('Configuration incomplete', evalmod.compare(old, old))
+
+    def test_every_routed_skill_can_be_scored(self):
+        text = ''.join((SKILL.parent / name / 'SKILL.md').read_text() for name in ['auto-drew', 'auto-drew-eval'])
+        routed = set(re.findall(r'\.\./([a-z0-9-]+)/SKILL\.md', text))
+        self.assertTrue(routed)
+        self.assertLessEqual(routed, set(self.routes['skills']))
 
     def test_compare_requires_paired_cases(self):
         report=evalmod.score(self.suite,self.routes,self.observations)
